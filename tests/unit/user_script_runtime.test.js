@@ -109,6 +109,23 @@ describe('userscript runtime', () => {
     expect(context.clicked).toBe(true);
   });
 
+  it('supports the batch value functions', async () => {
+    const { context, sent } = await runBootstrap({
+      world: 'USER_SCRIPT',
+      config: { enabledApis: { gmGetValue: true, gmSetValue: true, gmDeleteValue: true } },
+      responses: { getAllValues: { a: 1 } },
+      code: `
+        GM_setValues({ b: 2 });
+        globalThis.out = JSON.stringify([GM_getValues(['a', 'b', 'c']), GM_getValues({ a: 0, c: 3 })]);
+        GM_deleteValues(['a']);`,
+    });
+    expect(JSON.parse(context.out)).toEqual([
+      { a: 1, b: 2 },
+      { a: 1, c: 3 },
+    ]);
+    expect(sent.map((p) => p.action)).toEqual(['getAllValues', 'setValue', 'deleteValue']);
+  });
+
   it('refuses privileged APIs in the Main World and exposes no registry', async () => {
     const { context } = await runBootstrap({
       world: 'MAIN',
@@ -170,7 +187,8 @@ describe('metadata parser header keys', () => {
 // ==/UserScript==`);
     expect(meta.matches).toEqual(['https://example.com/*']);
     expect(meta.includeRegexes).toEqual(['^https:\\/\\/news\\.test\\/']);
-    expect(meta.excludes).toEqual(['https://example.com/private/*', 'https://example.com/admin/*']);
+    expect(meta.excludes).toEqual(['https://example.com/private/*']);
+    expect(meta.excludeMatches).toEqual(['https://example.com/admin/*']);
     expect(meta.connect).toEqual(['api.example.com', 'self']);
     expect(meta.noframes).toBe(true);
     expect(meta.injectInto).toBe('isolated');

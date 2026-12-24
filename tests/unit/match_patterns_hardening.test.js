@@ -1,3 +1,4 @@
+import { matchPatternToRegexSource } from '../../src/services/scripts/adapter/scriptNormalizer.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -69,10 +70,38 @@ describe('match pattern hardening', () => {
   });
 
   it('matches subdomains only where intended', () => {
-    expect(urlMatchesPattern('https://sub.example.com/', 'https://example.com/*')).toBe(true);
+    expect(urlMatchesPattern('https://sub.example.com/', 'https://example.com/*')).toBe(false);
     expect(urlMatchesPattern('https://evilexample.com/', 'https://example.com/*')).toBe(false);
     expect(urlMatchesPattern('https://example.com.evil.com/', 'https://example.com/*')).toBe(false);
     expect(urlMatchesPattern('https://a.b.example.com/', 'https://*.example.com/*')).toBe(true);
+  });
+
+  it('agrees with browser match pattern rules', () => {
+    const cases = [
+      ['https://example.com/', '<all_urls>', true],
+      ['chrome://settings/', '<all_urls>', false],
+      ['https://example.com/watch?v=1', 'https://example.com/watch?v=*', true],
+      ['https://example.com/watch?x=1', 'https://example.com/watch?v=*', false],
+      ['https://example.com/about?x=1', 'https://example.com/about', false],
+      ['https://example.com/about#team', 'https://example.com/about', true],
+      ['https://example.com/docs', 'https://example.com/docs/*', true],
+      ['https://example.com/docs/a/b', 'https://example.com/docs*', true],
+      ['http://example.com:8080/a', 'http://example.com:8080/*', true],
+      ['http://example.com:9090/a', 'http://example.com:8080/*', false],
+      ['http://example.com:9090/a', 'http://example.com/*', true],
+      ['ftp://example.com/a', '*://example.com/*', false],
+    ];
+    for (const [url, pattern, expected] of cases) {
+      expect(urlMatchesPattern(url, pattern), `${pattern} on ${url}`).toBe(expected);
+    }
+  });
+
+  it('builds page-side gates that keep "?" literal and ignore fragments', () => {
+    const query = new RegExp(matchPatternToRegexSource('https://example.com/watch?v=*'), 'i');
+    expect(query.test('https://example.com/watch?v=1')).toBe(true);
+    expect(query.test('https://example.com/watcv=1')).toBe(false);
+    const exact = new RegExp(matchPatternToRegexSource('https://example.com/about'), 'i');
+    expect(exact.test('https://example.com/about#team')).toBe(true);
   });
 
   it('handles dotted path segments literally', () => {

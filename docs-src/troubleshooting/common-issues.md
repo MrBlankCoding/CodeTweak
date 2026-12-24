@@ -51,7 +51,7 @@ Scripts that use GM APIs run isolated from the page's JavaScript. See [Using pag
 | "Cross-origin requests are disabled by a security setting" | Turn on **Allow external resources** in the dashboard settings.                                                             |
 | "host is not in @connect list"                             | Add the server to the script's `@connect` lines. See [Allowed servers](/reference/gm-apis/network#allowed-servers-connect). |
 | "Request timed out"                                        | The server was slow. Increase `timeout`, up to 5 minutes.                                                                   |
-| "Response exceeds 5MB limit"                               | Request less data at a time.                                                                                                |
+| "Response exceeds 32MB limit"                              | Request less data at a time.                                                                                                |
 
 ## Menu commands don't appear in the popup
 

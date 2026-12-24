@@ -5,6 +5,17 @@ export function registerEditorEventListeners(editor) {
     editor.markAsUnsaved();
   });
 
+  // List edits made by the user go into the header too, or the next header
+  // edit would undo them.
+  for (const name of ['url', 'require', 'resource']) {
+    for (const change of ['Added', 'Removed']) {
+      ui.on(`${name}${change}`, () => {
+        editor._debouncedSave();
+        editor._debouncedSidebarSync();
+      });
+    }
+  }
+
   ui.on('settingChanged', (settings) => {
     codeEditorManager.applySettings(settings);
   });

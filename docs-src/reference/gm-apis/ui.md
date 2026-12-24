@@ -27,7 +27,7 @@ GM_addElement(tagName, attributes);
 GM_addElement(parent, tagName, attributes);
 ```
 
-- Without `parent`, the element is added to the page's `<head>` (or `<body>` if there is no head). Pass a parent element to put it somewhere else.
+- Without `parent`, `script`, `style`, `link`, and `meta` elements go in the page's `<head>` and anything else in its `<body>`. Pass a parent element to put it somewhere else.
 - `attributes` is an object of attribute names and values. `textContent` sets the element's text.
 
 ```javascript
@@ -67,7 +67,7 @@ GM_notification({
 });
 ```
 
-The CodeTweak icon is always shown; the `image` option is ignored. Notifications are only shown while **Show notifications** is on in the [dashboard settings](/guide/dashboard#general).
+Set `image` to an image address to replace the CodeTweak icon. Notifications are only shown while **Show notifications** is on in the [dashboard settings](/guide/dashboard#general).
 
 ## GM_openInTab
 
@@ -86,6 +86,8 @@ GM_openInTab(url, openInBackground);
 
 Passing `true` instead of an options object opens the tab in the background. Only `http://` and `https://` addresses can be opened.
 
+Returns an object for controlling the tab: `close()` closes it, `closed` says whether it's gone, and `onclose` can be set to a function to run when it closes. `GM.openInTab` returns a promise for the same object.
+
 ## GM_registerMenuCommand
 
 Adds a button under **Menu Commands** in the CodeTweak popup while your script runs on the page. Use it for actions the user triggers occasionally, such as opening settings or exporting data.
@@ -96,7 +98,7 @@ const id = GM_registerMenuCommand(caption, onClick, options);
 
 - `caption`: the button's text.
 - `onClick`: the function to run when it's clicked.
-- `options`: optional. Pass `{ id: 'settings' }` to choose the command's ID; registering again with the same ID replaces the command instead of adding a second one.
+- `options`: optional. Pass `{ id: 'settings' }` to choose the command's ID; registering again with the same ID replaces the command instead of adding a second one. Pass `{ autoClose: false }` to keep the popup open after a click.
 
 Returns the command's ID.
 

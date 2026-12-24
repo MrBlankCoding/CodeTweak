@@ -323,6 +323,26 @@ describe('userscripts end to end', () => {
     expect(page.document.body.dataset.done).toBe('yes');
   });
 
+  it('returns a closable handle from GM_openInTab', async () => {
+    const ext = await createExtension();
+    ext.chrome.tabs.remove = vi.fn(async (id) => ext.events.tabRemoved.fns.forEach((fn) => fn(id)));
+    await ext.install(
+      `${header(['@name Opener', '@match https://example.com/*', '@grant GM_openInTab'])}
+      const tab = GM_openInTab('/next', { active: false });
+      tab.onclose = () => { document.body.dataset.closed = String(tab.closed); };
+      tab.close();`
+    );
+    const page = await ext.openPage('https://example.com/');
+    await ext.flush();
+    await ext.flush();
+    expect(ext.chrome.tabs.create).toHaveBeenCalledWith({
+      url: 'https://example.com/next',
+      active: false,
+    });
+    expect(ext.chrome.tabs.remove).toHaveBeenCalledWith(900);
+    expect(page.document.body.dataset.closed).toBe('true');
+  });
+
   it('records errors from isolated and page-world scripts', async () => {
     const ext = await createExtension();
     const isolated = await ext.install(

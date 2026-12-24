@@ -72,7 +72,6 @@ export class ResourceManager extends BaseUIComponent {
     resourceItem.appendChild(removeBtn);
 
     this.elements.resourceList.appendChild(resourceItem);
-    this.emit('resourceAdded', { name, url });
     this.emit('sidebarChanged');
   }
 

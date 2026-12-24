@@ -112,6 +112,7 @@ describe('GM API router whitelist', () => {
         'xhrAbort',
         'reportError',
         'openInTab',
+        'closeTab',
         'notification',
         'setClipboard',
         'download',
@@ -182,28 +183,30 @@ describe('GM API router whitelist', () => {
       ).resolves.toEqual({ result: { k: 42 } });
     });
 
-    it('keeps the 100KB-per-value limit', async () => {
+    it('keeps the 5MB-per-value limit', async () => {
       const { router, storageData } = await setupRouter({ scripts: [grantedScript()] });
-      const big = 'a'.repeat(100_001);
+      const big = 'a'.repeat(5_000_001);
       await expect(
         dispatch(router, gmRequest({ action: 'setValue', scriptId: 's1', name: 'big', value: big }))
-      ).resolves.toEqual({ error: 'Value exceeds 100KB limit' });
+      ).resolves.toEqual({ error: 'Value exceeds 5MB limit' });
       // rejected before any storage write
       expect(storageData['script-values-s1']).toBeUndefined();
     });
 
-    it('keeps the 1000-key store limit', async () => {
+    it('keeps the 10000-key store limit', async () => {
       const { router } = await setupRouter({
         scripts: [grantedScript()],
       });
-      const base = { ...Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`k${i}`, i])) };
+      const base = {
+        ...Object.fromEntries(Array.from({ length: 10_000 }, (_, i) => [`k${i}`, i])),
+      };
       global.chrome.storage.local.set({ 'script-values-s1': base });
       await expect(
         dispatch(
           router,
           gmRequest({ action: 'setValue', scriptId: 's1', name: 'overflow', value: 1 })
         )
-      ).resolves.toEqual({ error: 'Value store is full (1000 keys max)' });
+      ).resolves.toEqual({ error: 'Value store is full (10000 keys max)' });
     });
   });
 

@@ -1,18 +1,21 @@
 import logger from '../shared/utils/logger.js';
 /* global showNotification */
 import { renderIcons } from '../shared/utils/icons.js';
-import { loadScripts, loadSettings, saveSettings, filterScripts } from './dashboard-logic.js';
+import {
+  loadScripts,
+  loadSettings,
+  saveSettings,
+  resetSettingsForm,
+  buildImportedScript,
+  checkForUpdates,
+  filterScripts,
+} from './dashboard-logic.js';
 import { setupTabs } from './dashboard-ui.js';
 import { renderUserScriptsBanner } from '../shared/userScriptsBanner.js';
-import {
-  parseUserScriptMetadata,
-  scriptFieldsFromMetadata,
-} from '../services/scripts/MetadataParser.js';
 import {
   storageService as ScriptManager,
   isEnabledByDefault,
 } from '../services/storage/StorageService.js';
-import { hashCode } from '../shared/utils/hash.js';
 import { applyTranslations } from '../shared/utils/i18n.js';
 
 function initDashboard() {
@@ -21,6 +24,7 @@ function initDashboard() {
     scriptsList: document.getElementById('scriptsList'),
     emptyState: document.getElementById('emptyState'),
     settingsForm: document.getElementById('settingsForm'),
+    checkUpdatesBtn: document.getElementById('checkUpdatesBtn'),
     exportAllBtn: document.getElementById('exportAllBtn'),
     navItems: document.querySelectorAll('.nav-item'),
     tabContents: document.querySelectorAll('.tab-content'),
@@ -87,6 +91,15 @@ function setupEventListeners(elements, state) {
     saveSettings(elements.settings);
   });
 
+  elements.settingsForm?.addEventListener('reset', (e) => {
+    e.preventDefault();
+    resetSettingsForm(elements.settings);
+  });
+
+  elements.checkUpdatesBtn?.addEventListener('click', () =>
+    checkForUpdates(elements.checkUpdatesBtn)
+  );
+
   // bulk export
   elements.exportAllBtn?.addEventListener('click', exportAllScripts);
 
@@ -133,23 +146,7 @@ function setupFileDragAndDrop() {
         const enabledByDefault = await isEnabledByDefault();
         for (const file of validFiles) {
           const code = await file.text();
-          const metadata = parseUserScriptMetadata(code);
-
-          imported.push({
-            ...scriptFieldsFromMetadata(metadata),
-            name: metadata.name || file.name.replace(/\.(txt|js)$/i, '') || 'Imported Script',
-            author: metadata.author || 'Anonymous',
-            description: metadata.description || '',
-            version: metadata.version || '1.0.0',
-            targetUrls: metadata.matches || ['*://*/*'],
-            code,
-            runAt: (metadata.runAt || 'document_end').replace(/-/g, '_'),
-            enabled: enabledByDefault,
-            id: crypto.randomUUID(),
-            createdAt: Date.now(),
-            updatedAt: Date.now(),
-            upstreamHash: await hashCode(code),
-          });
+          imported.push(await buildImportedScript(code, file.name, enabledByDefault));
         }
 
         await ScriptManager.mutateScripts(

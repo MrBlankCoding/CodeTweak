@@ -1,13 +1,10 @@
 import logger from '../shared/utils/logger.js';
 import { createIcon, renderIcons } from '../shared/utils/icons.js';
-import {
-  urlMatchesPattern,
-  isValidWebpage,
-  generateUrlMatchPattern,
-} from '../shared/utils/urls.js';
+import { isValidWebpage, generateUrlMatchPattern } from '../shared/utils/urls.js';
 import { applyTranslations, getMessageSync } from '../shared/utils/i18n.js';
 import { renderUserScriptsBanner } from '../shared/userScriptsBanner.js';
 import { isExtensionPageUrl, isFirefox } from '../shared/utils/browser.js';
+import { scriptMatchesUrl } from '../services/scripts/adapter/scriptNormalizer.js';
 import { storageService as ScriptManager } from '../services/storage/StorageService.js';
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -66,11 +63,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   async function loadScripts(url) {
     const scripts = await ScriptManager.getAllScripts();
     const list = Array.isArray(scripts) ? scripts : [];
-    const matchingScripts = list.filter((script) => {
-      const targets = Array.isArray(script.targetUrls) ? script.targetUrls : [];
-      if (!Array.isArray(targets)) return false;
-      return targets.some((pattern) => urlMatchesPattern(url, pattern));
-    });
+    const matchingScripts = list.filter((script) => scriptMatchesUrl(script, url));
 
     emptyState.style.display = 'none';
 
@@ -98,7 +91,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
 
-    matchingScripts.sort((a, b) => a.name.localeCompare(b.name));
+    matchingScripts.sort((a, b) => String(a.name).localeCompare(String(b.name)));
 
     matchingScripts.forEach((script) => {
       scriptList.appendChild(createScriptElement(script));
@@ -209,7 +202,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     return runInUserScriptWorld(
       tabId,
       `Array.from(globalThis.__codetweak?.menu?.entries() ?? [], ([commandId, c]) => ({
-        commandId, caption: c.caption, scriptName: c.scriptName,
+        commandId, caption: c.caption, scriptName: c.scriptName, autoClose: c.autoClose,
       }))`
     );
   }
@@ -273,9 +266,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         btn.textContent = cmd.caption;
 
         btn.addEventListener('click', () => {
-          Promise.resolve(runMenuCommand(tab.id, cmd)).catch((error) =>
-            logger.warn('Menu command failed:', error)
-          );
+          Promise.resolve(runMenuCommand(tab.id, cmd))
+            .catch((error) => logger.warn('Menu command failed:', error))
+            .then(() => cmd.autoClose !== false && window.close());
         });
         menuContainer.appendChild(btn);
       });

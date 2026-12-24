@@ -94,7 +94,7 @@ describe('ScriptUpdater', () => {
 
     const result = await updater.checkAndPerformUpdates();
 
-    expect(result).toEqual({ updated: ['1'], blocked: [] });
+    expect(result).toMatchObject({ updated: ['1'], blocked: [] });
     expect(data.scripts[0]).toEqual(
       expect.objectContaining({
         version: '1.1.0',
@@ -161,7 +161,7 @@ describe('ScriptUpdater', () => {
     );
     const result = await makeUpdater(vi.fn(async () => response(newCode))).checkAndPerformUpdates();
 
-    expect(result).toEqual({ updated: [], blocked: ['1'] });
+    expect(result).toMatchObject({ updated: [], blocked: ['1'] });
     expect(data.scripts[0].code).toBe(oldCode);
     expect(data.scripts[0].updateInfo).toEqual(
       expect.objectContaining({

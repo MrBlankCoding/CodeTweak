@@ -72,7 +72,7 @@ export const GM_API_DEFINITIONS = {
   // Browser & UI APIs
   GM_openInTab: {
     signature:
-      'declare function GM_openInTab(url: string, options?: { active?: boolean, insert?: boolean, setParent?: boolean } | boolean): void;',
+      'declare function GM_openInTab(url: string, options?: { active?: boolean, insert?: boolean, setParent?: boolean } | boolean): { close(): void, closed: boolean, onclose: (() => void) | null };',
     name: 'GM_openInTab',
     el: 'gmOpenInTab',
     tmName: 'GM_openInTab',
@@ -142,7 +142,7 @@ export const GM_API_DEFINITIONS = {
   },
   GM_xmlhttpRequest: {
     signature:
-      'declare function GM_xmlhttpRequest(details: { method: string, url: string, data?: any, headers?: any, timeout?: number, responseType?: string, onload?: Function, onerror?: Function, onprogress?: Function }): void;',
+      'declare function GM_xmlhttpRequest(details: { method: string, url: string, data?: any, headers?: any, timeout?: number, responseType?: string, anonymous?: boolean, onload?: Function, onerror?: Function, ontimeout?: Function, onloadstart?: Function }): { abort(): void };',
     name: 'GM_xmlhttpRequest',
     el: 'gmXmlhttpRequest',
     tmName: 'GM_xmlhttpRequest',

@@ -112,9 +112,9 @@ body {
 
 #scripts-tab .header-actions {
   display: grid;
-  grid-template-columns: minmax(130px, 1.3fr) repeat(3, minmax(110px, 1fr));
+  grid-template-columns: minmax(130px, 1.3fr) repeat(3, minmax(110px, 1fr)) auto;
   width: 100%;
-  min-width: 478px;
+  min-width: 640px;
   justify-content: initial;
 }
 
@@ -176,6 +176,18 @@ body {
 .filter-select:focus {
   outline: none;
   border-color: var(--primary);
+}
+
+.btn-check-updates {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.btn-check-updates:disabled {
+  cursor: progress;
+  opacity: 0.6;
 }
 
 /* Empty State */
@@ -419,6 +431,25 @@ body {
   .content-header {
     gap: 12px;
     padding: 8px 12px;
+  }
+}
+
+@media (max-width: 920px) {
+  #scripts-tab .header-actions {
+    min-width: 524px;
+  }
+
+  .btn-check-updates {
+    position: relative;
+  }
+
+  /* Icon only; the label stays available to screen readers. */
+  .btn-check-updates [data-i18n] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }
 

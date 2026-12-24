@@ -1,5 +1,9 @@
 import { BaseUIComponent } from '../base/BaseUIComponent.js';
-import { generateUrlMatchPattern } from '../../shared/utils/urls.js';
+import {
+  generateUrlMatchPattern,
+  isValidMatchPattern,
+  normalizeMatchPattern,
+} from '../../shared/utils/urls.js';
 import { createIcon } from '../../shared/utils/icons.js';
 
 export class URLManager extends BaseUIComponent {
@@ -52,6 +56,7 @@ export class URLManager extends BaseUIComponent {
         const pattern = this.elements.generatedPattern.value.trim();
         if (pattern) {
           this.addUrlToList(pattern);
+          this.emit('urlAdded', { url: pattern });
           this.elements.generatedPatternGroup.classList.add('hidden');
           this.elements.patternBaseUrl.value = '';
         }
@@ -73,10 +78,6 @@ export class URLManager extends BaseUIComponent {
       this.addUrlToList(url);
       this.elements.targetUrl.value = '';
       this.emit('urlAdded', { url });
-    } else {
-      if (this.statusManager) {
-        this.statusManager.showError('Invalid URL pattern.');
-      }
     }
   }
 
@@ -132,23 +133,10 @@ export class URLManager extends BaseUIComponent {
   }
 
   isValidUrl(url) {
-    const errorMessage =
-      'Please enter a valid URL in this format: https://example.com (include http:// or https://';
-    try {
-      if (!url.match(/^https?:\/\//i)) {
-        if (this.statusManager) {
-          this.statusManager.showError(errorMessage);
-        }
-        return false;
-      }
-
-      new URL(url);
-      return true;
-    } catch {
-      if (this.statusManager) {
-        this.statusManager.showError(errorMessage);
-      }
-      return false;
-    }
+    if (/^\S+$/.test(url) && isValidMatchPattern(normalizeMatchPattern(url))) return true;
+    this.statusManager?.showError(
+      'Please enter a URL or match pattern, for example https://example.com/* or *://*.example.com/*'
+    );
+    return false;
   }
 }

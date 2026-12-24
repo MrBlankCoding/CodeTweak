@@ -3,7 +3,7 @@
     "message": "CodeTweak"
   },
   "appDescription": {
-    "message": "Créez et gérez des scripts JavaScript personnalisés pour n'importe quel site web"
+    "message": "Gestionnaire de userscripts avec éditeur intégré. Écrivez, installez et mettez à jour des scripts pour adapter tous les sites web."
   },
   "sidebarScripts": {
     "message": "Scripts"
@@ -43,6 +43,9 @@
   },
   "scriptsPageLoad": {
     "message": "Chargement de Page"
+  },
+  "scriptsCheckUpdates": {
+    "message": "Rechercher des mises à jour"
   },
   "scriptsName": {
     "message": "Nom"

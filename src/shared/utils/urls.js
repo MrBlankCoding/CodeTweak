@@ -2,78 +2,62 @@ import logger from './logger.js';
 import { GM_API_DEFINITIONS } from '../constants/gmApiDefinitions.js';
 
 const GM_API_FLAGS = Object.values(GM_API_DEFINITIONS).map((api) => api.el);
+
+// `*` matches any characters; everything else is literal.
+function matchesWildcard(text, pattern) {
+  const parts = pattern.split('*');
+  if (parts.length === 1) return text === pattern;
+  const first = parts.shift();
+  const last = parts.pop();
+  const end = text.length - last.length;
+  if (end < first.length || !text.startsWith(first) || !text.endsWith(last)) return false;
+  let position = first.length;
+  for (const part of parts) {
+    const index = text.indexOf(part, position);
+    if (index === -1 || index + part.length > end) return false;
+    position = index + part.length;
+  }
+  return true;
+}
+
 export function urlMatchesPattern(url, pattern) {
   try {
     if (!url || !pattern) return false;
-    if (pattern === url) return true;
-    if (pattern === '*://*/*') return true;
-    if (!pattern.includes('://')) {
-      pattern = '*://' + pattern;
+    const { protocol, hostname, port, pathname, search } = new URL(url);
+    const scheme = protocol.slice(0, -1);
+
+    const normalized = normalizeMatchPattern(pattern);
+    if (normalized === '<all_urls>') return ['http', 'https', 'file', 'ftp'].includes(scheme);
+
+    const parts = normalized.match(/^([^:]+):\/\/([^/]*)(\/.*)$/);
+    if (!parts) return false;
+    const [, patternScheme, patternAuthority, patternPath] = parts;
+
+    if (patternScheme === '*' ? !/^https?$/.test(scheme) : patternScheme !== scheme) return false;
+
+    const [, patternHost, patternPort] = patternAuthority
+      .toLowerCase()
+      .match(/^(.*?)(?::(\d+|\*))?$/);
+    if (patternPort && patternPort !== '*') {
+      const defaultPort = { http: '80', https: '443' }[scheme];
+      if (patternPort !== (port || defaultPort)) return false;
+    }
+    if (patternHost.startsWith('*.')) {
+      const domain = patternHost.slice(2);
+      if (hostname !== domain && !hostname.endsWith(`.${domain}`)) return false;
+    } else if (patternHost !== '*' && patternHost !== hostname) {
+      return false;
     }
 
-    const [patternScheme, patternRest] = pattern.split('://');
-    const [patternHost, ...pathParts] = patternRest.split('/');
-    const patternPath = '/' + pathParts.join('/');
-
-    const urlObj = new URL(url);
-    const urlScheme = urlObj.protocol.slice(0, -1); // "http:" -> "http"
-    const urlHost = urlObj.hostname;
-    const urlPath = urlObj.pathname;
-
-    const schemeRegex = new RegExp('^' + patternScheme.replace(/\*/g, '.*') + '$');
-    if (!schemeRegex.test(urlScheme)) return false;
-
-    if (patternHost === '*') {
-      // Any host
-    } else if (patternHost.startsWith('*.') || patternHost.startsWith('.')) {
-      const domain = patternHost.startsWith('*.') ? patternHost.slice(2) : patternHost.slice(1);
-      if (!(urlHost === domain || urlHost.endsWith('.' + domain))) return false;
-    } else if (patternHost.includes('*')) {
-      const hostRegex = new RegExp(
-        '^' + patternHost.replace(/\./g, '\\.').replace(/\*/g, '[^.]+') + '$'
-      );
-      if (!hostRegex.test(urlHost)) return false;
-    } else {
-      if (urlHost !== patternHost && !urlHost.endsWith('.' + patternHost)) return false;
-    }
-
-    if (['/', '/*'].includes(patternPath)) return true;
-    if (patternPath.endsWith('/**')) {
-      const base = patternPath.slice(0, -3);
-      return urlPath === base || urlPath.startsWith(base);
-    }
-
-    const segments = patternPath.split('/').filter(Boolean);
-    if (segments.length === 0) return true;
-
-    const regexParts = ['^'];
-
-    for (let i = 0; i < segments.length; i++) {
-      const segment = segments[i];
-      if (segment === '**') {
-        regexParts.push('(?:\\/.*)?');
-      } else if (segment === '*') {
-        regexParts.push('(?:\\/[^/]+)+');
-      } else {
-        const segmentRegex = segment.replace(/\./g, '\\.').replace(/\*/g, '[^/]*');
-        regexParts.push('\\/' + segmentRegex);
-      }
-    }
-
-    const lastSegment = segments[segments.length - 1];
-    if (lastSegment === '*' || lastSegment.includes('*')) {
-      regexParts.push('(?:\\/.*)?$');
-    } else {
-      regexParts.push('/?$');
-    }
-
-    const pathRegex = new RegExp(regexParts.join(''));
-    return pathRegex.test(urlPath);
+    const path = pathname + search;
+    // Chrome also lets "/docs/*" match "/docs" itself.
+    return matchesWildcard(path, patternPath) || patternPath === `${path}/*`;
   } catch (e) {
     logger.warn('URL matching error:', e);
     return false;
   }
 }
+
 // "http://google.com" -> "http://google.com/*"
 // Any non-standard scheme containing "*" (Tampermonkey "http*" etc.)
 // maps to "*" which chrome.userScripts.register rejects otherwise ("Invalid scheme").
@@ -120,8 +104,30 @@ export function isValidMatchPattern(pattern) {
   if (!VALID_MATCH_SCHEMES.has(scheme) || !rest) return false;
   const slashIndex = rest.indexOf('/');
   if (slashIndex === -1) return false;
-  if (rest.slice(0, slashIndex).length === 0) return false;
-  return true;
+  // Browsers only allow a wildcard as the whole host or its first label, and
+  // one invalid pattern makes them reject the script altogether.
+  const host = rest.slice(0, slashIndex).replace(/:(?:\d+|\*)$/, '');
+  return host === '*' || /^(?:\*\.)?[^*]+$/.test(host);
+}
+
+const escapeRegex = (text) => text.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
+
+// Other managers accept host wildcards browsers don't ("https://www.google.*/*")
+// and a ".tld" suffix. Those become a regex source; anything else gives null.
+export function hostGlobToRegexSource(pattern) {
+  const match = normalizeMatchPattern(pattern)?.match?.(/^([^:]+):\/\/([^/]+)(\/.*)$/);
+  if (!match) return null;
+  const [, scheme, host, path] = match;
+  const hasTld = /\.tld$/i.test(host);
+  if (!VALID_MATCH_SCHEMES.has(scheme) || (!hasTld && isValidMatchPattern(match[0]))) return null;
+  const schemeSource = scheme === '*' ? 'https?' : scheme;
+  const bareHost = hasTld ? host.slice(0, -4) : host;
+  const hostSource = bareHost
+    .split('*.')
+    .map((part) => escapeRegex(part).replace(/\*/g, '[^/]*'))
+    .join('(?:[^/]*\\.)?');
+  const pathSource = escapeRegex(path).replace(/\*/g, '.*');
+  return `^${schemeSource}://${hostSource}${hasTld ? '(?:\\.[a-z0-9-]+){1,2}' : ''}(?::\\d+)?${pathSource}(?:#.*)?$`;
 }
 
 export function generateUrlMatchPattern(baseUrl, scope = 'domain') {

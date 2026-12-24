@@ -175,7 +175,58 @@
   color: var(--text-muted);
 }
 
-/* Update review modal rows */
+.update-review-dialog {
+  width: min(900px, calc(100vw - 32px));
+  max-height: 85vh;
+  margin: auto;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-modal);
+}
+
+.update-review-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.update-review-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.update-review-header h2 {
+  min-width: 0;
+  font-size: var(--text-base);
+  overflow-wrap: anywhere;
+}
+
+.update-review-close {
+  padding: 0 6px;
+  background: none;
+  border: none;
+  color: var(--text-secondary);
+  font-size: var(--text-xl);
+  cursor: pointer;
+}
+
+.update-review-close:hover {
+  color: var(--text-primary);
+}
+
+.update-review-content {
+  padding: 16px;
+  font-size: var(--text-sm);
+}
+
 .update-review-content dl.update-review-list {
   display: grid;
   grid-template-columns: max-content 1fr;
@@ -192,6 +243,63 @@
   margin: 0;
   color: var(--text-primary);
   word-break: break-word;
+}
+
+.diff-summary {
+  margin-bottom: 6px;
+  color: var(--text-secondary);
+}
+
+.diff-body {
+  max-height: 40vh;
+  margin-bottom: 16px;
+  overflow: auto;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-sm);
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+
+.diff-row {
+  display: grid;
+  grid-template-columns: 44px 44px minmax(0, 1fr);
+}
+
+.diff-number {
+  padding-right: 8px;
+  color: var(--text-secondary);
+  text-align: right;
+  user-select: none;
+}
+
+.diff-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.diff-added {
+  background: rgba(152, 195, 121, 0.18);
+}
+
+.diff-removed {
+  background: rgba(224, 108, 117, 0.18);
+}
+
+.diff-skipped {
+  display: block;
+  padding: 2px 8px;
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+}
+
+.diff-more {
+  margin: 8px;
+}
+
+.update-review-diff {
+  margin-bottom: 16px;
 }
 
 .update-review-actions {

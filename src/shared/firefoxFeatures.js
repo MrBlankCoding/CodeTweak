@@ -33,6 +33,7 @@ export function installFirefoxBridge(registry, runtime) {
       commandId,
       caption: command.caption,
       scriptName: command.scriptName,
+      autoClose: command.autoClose,
     }));
 
   const onMessage = (message) => {
@@ -231,6 +232,7 @@ export class FirefoxPortHub {
           commandId: cmd.commandId,
           caption: cmd.caption,
           scriptName: typeof cmd.scriptName === 'string' ? cmd.scriptName : '',
+          autoClose: cmd.autoClose !== false,
           frameId: entries[index].frameId,
         }))
     );

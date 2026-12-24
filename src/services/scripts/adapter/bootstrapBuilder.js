@@ -1,8 +1,6 @@
 import { createUserScriptApi, createErrorBridge } from './userScriptRuntime.js';
 import { installFirefoxBridge } from '../../../shared/firefoxFeatures.js';
 
-// Every name the runtime can provide. Each becomes a parameter of the wrapper
-// around the user code, so APIs are lexical locals rather than window globals.
 export const API_NAMES = [
   'GM',
   'GM_info',
@@ -11,6 +9,9 @@ export const API_NAMES = [
   'GM_getValue',
   'GM_deleteValue',
   'GM_listValues',
+  'GM_getValues',
+  'GM_setValues',
+  'GM_deleteValues',
   'GM_addValueChangeListener',
   'GM_removeValueChangeListener',
   'GM_openInTab',

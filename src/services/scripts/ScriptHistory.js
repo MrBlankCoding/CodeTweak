@@ -20,6 +20,7 @@ function snapshotMetadata(snapshotScript) {
     resources: snapshotScript.resources,
     connect: snapshotScript.connect,
     excludes: snapshotScript.excludes,
+    excludeMatches: snapshotScript.excludeMatches,
     includeRegexes: snapshotScript.includeRegexes,
     noframes: snapshotScript.noframes,
     license: snapshotScript.license,

@@ -47,6 +47,8 @@ To make older scripts work, CodeTweak fixes up a few common forms:
 - A pattern with no scheme, such as `example.com/*`, becomes `*://example.com/*`.
 - Tampermonkey-style schemes such as `http*://` become `*://`.
 
+- Wildcards elsewhere in the host, such as `https://www.google.*/*`, and `.tld` endings work as in Violentmonkey.
+
 Patterns that still aren't valid are ignored. If a script runs nowhere, check its patterns first.
 
 ## Regular expressions with @include
@@ -65,6 +67,8 @@ Prefer `@match` when you can. It's faster and easier to read.
 
 - wildcards, where `*` matches anything and `?` matches one character: `@exclude https://example.com/admin/*`
 - a regular expression between slashes: `@exclude /\/settings(\/|$)/`
+
+`@exclude-match` does the same using the `@match` format.
 
 ## Pages scripts can't run on
 

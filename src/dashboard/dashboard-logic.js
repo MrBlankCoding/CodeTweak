@@ -1,5 +1,10 @@
 import logger from '../shared/utils/logger.js';
-import { buildMetadata, extractMetadataBlock } from '../services/scripts/MetadataParser.js';
+import {
+  buildMetadata,
+  extractMetadataBlock,
+  parseUserScriptMetadata,
+  scriptFieldsFromMetadata,
+} from '../services/scripts/MetadataParser.js';
 import {
   updateWebsiteFilterOptions,
   updateScriptsList,
@@ -7,6 +12,7 @@ import {
   openUpdateReviewModal,
 } from './dashboard-ui.js';
 import { applyTranslations, getMessageSync } from '../shared/utils/i18n.js';
+import { hashCode } from '../shared/utils/hash.js';
 import { storageService as ScriptManager } from '../services/storage/StorageService.js';
 
 function formatBytes(bytes) {
@@ -60,6 +66,43 @@ async function dismissStorageWarning() {
   await updateStorageInfo();
 }
 
+async function sendToBackground(action, data = {}) {
+  const api = globalThis.browser ?? globalThis.chrome;
+  const response = await api.runtime.sendMessage({ action, ...data });
+  if (response?.error) throw new Error(response.error);
+  return response;
+}
+
+function describeUpdateCheck({ updated, blocked, failed, checked }) {
+  if (checked === 0) return 'None of your scripts have an update address.';
+  const parts = [];
+  if (updated.length) parts.push(`${updated.length} updated`);
+  if (blocked.length) parts.push(`${blocked.length} waiting for review`);
+  if (failed.length) parts.push(`${failed.length} couldn't be checked`);
+  return parts.length ? `Update check: ${parts.join(', ')}.` : 'All scripts are up to date.';
+}
+
+async function checkForUpdates(button) {
+  if (button) {
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+  }
+  try {
+    const result = await sendToBackground('checkForUpdates');
+    const type = result.failed.length || result.blocked.length ? 'warning' : 'success';
+    showNotification(describeUpdateCheck(result), type);
+    await refreshDashboard();
+  } catch (error) {
+    logger.error('Update check failed:', error);
+    showNotification(error.message || 'Update check failed.', 'error');
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.removeAttribute('aria-busy');
+    }
+  }
+}
+
 async function reviewUpdate(scriptId) {
   try {
     const script = await ScriptManager.getScript(scriptId);
@@ -67,21 +110,17 @@ async function reviewUpdate(scriptId) {
       showNotification('No pending update for this script.', 'warning');
       return;
     }
-    openUpdateReviewModal(script);
+    openUpdateReviewModal(script, () => sendToBackground('previewScriptUpdate', { scriptId }));
   } catch (error) {
     logger.error('Error opening update review:', error);
     showNotification('Failed to open update review.', 'error');
   }
 }
 
-async function decideScriptUpdate(scriptId, approve) {
+async function decideScriptUpdate(scriptId, approve, codeHash) {
   const type = approve ? 'applyScriptUpdate' : 'rejectScriptUpdate';
   try {
-    const response = await (globalThis.browser ?? globalThis.chrome).runtime.sendMessage({
-      action: type,
-      scriptId,
-    });
-    if (response?.error) throw new Error(response.error);
+    await sendToBackground(type, { scriptId, codeHash });
     showNotification(
       approve ? 'Update applied.' : 'Update discarded.',
       approve ? 'success' : 'info'
@@ -173,7 +212,7 @@ async function deleteScript(scriptId) {
   }
 
   try {
-    await ScriptManager.deleteScript(scriptId);
+    if (!(await ScriptManager.deleteScript(scriptId))) throw new Error('Delete failed');
     showNotification('Script deleted', 'success');
     await refreshDashboard();
   } catch (error) {
@@ -200,43 +239,63 @@ async function clearScriptData(scriptId) {
   }
 }
 
+const DEFAULT_SETTINGS = {
+  enableAllScripts: true,
+  showNotifications: true,
+  enhancedDebugging: false,
+  allowExternalResources: true,
+  confirmFirstRun: false,
+  accentColor: '#61afef',
+  language: 'auto',
+};
+
+function fillSettingsForm(settingsElements, settings) {
+  for (const key of Object.keys(DEFAULT_SETTINGS)) {
+    const element = settingsElements[key === 'language' ? 'languageSelector' : key];
+    if (!element) continue;
+    if (element.type === 'checkbox') element.checked = settings[key];
+    else element.value = settings[key];
+  }
+}
+
+// Fills the form with the defaults; like any other change, Save applies them.
+function resetSettingsForm(settingsElements) {
+  fillSettingsForm(settingsElements, DEFAULT_SETTINGS);
+}
+
+// Turns a dropped .user.js file into a script record.
+async function buildImportedScript(code, fileName, enabled) {
+  const metadata = parseUserScriptMetadata(code);
+  const fields = scriptFieldsFromMetadata(metadata);
+  const now = new Date().toISOString();
+  return {
+    ...fields,
+    name: fields.name || fileName.replace(/\.(txt|js)$/i, '') || 'Imported Script',
+    author: fields.author || 'Anonymous',
+    description: fields.description || '',
+    version: fields.version || '1.0.0',
+    // A regex @include says where to run; only a file with no rules at all
+    // falls back to every site.
+    targetUrls: fields.targetUrls || (fields.includeRegexes?.length ? [] : ['*://*/*']),
+    code,
+    runAt: fields.runAt || 'document_end',
+    enabled,
+    id: crypto.randomUUID(),
+    createdAt: now,
+    updatedAt: now,
+    upstreamHash: await hashCode(code),
+  };
+}
+
 async function loadSettings(settingsElements) {
   try {
     applyTheme();
     const { settings = {} } = await chrome.storage.local.get('settings');
 
-    // default values
-    const defaultSettings = {
-      enableAllScripts: true,
-      showNotifications: true,
-      enhancedDebugging: false,
-      allowExternalResources: true,
-      confirmFirstRun: false,
-      accentColor: '#61afef',
-      language: 'auto',
-    };
-
-    let shouldSaveDefaults = false;
-    Object.entries(defaultSettings).forEach(([key, defaultValue]) => {
-      const elementKey = key === 'language' ? 'languageSelector' : key;
-      const element = settingsElements[elementKey];
-      if (element) {
-        if (settings[key] === undefined) {
-          settings[key] = defaultValue;
-          shouldSaveDefaults = true;
-        }
-        if (element.type === 'color') {
-          element.value = settings[key];
-        } else if (element.tagName === 'SELECT') {
-          element.value = settings[key] || defaultValue;
-        } else {
-          element.checked = settings[key];
-        }
-      }
-    });
-
-    if (shouldSaveDefaults) {
-      await chrome.storage.local.set({ settings });
+    const merged = { ...DEFAULT_SETTINGS, ...settings };
+    fillSettingsForm(settingsElements, merged);
+    if (Object.keys(DEFAULT_SETTINGS).some((key) => settings[key] === undefined)) {
+      await chrome.storage.local.set({ settings: merged });
     }
   } catch (error) {
     logger.error('Error loading settings:', error);
@@ -347,6 +406,9 @@ export {
   clearScriptData,
   loadSettings,
   saveSettings,
+  resetSettingsForm,
+  buildImportedScript,
+  checkForUpdates,
   refreshDashboard,
   exportScript,
   updateStorageInfo,

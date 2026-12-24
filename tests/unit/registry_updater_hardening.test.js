@@ -66,13 +66,19 @@ describe('registry/updater/diff hardening', () => {
       if (url.endsWith('/a.js')) throw new Error('network down');
       return { ok: false, status: 500 };
     });
-    await expect(updater.checkAndPerformUpdates()).resolves.toEqual({ updated: [], blocked: [] });
+    await expect(updater.checkAndPerformUpdates()).resolves.toMatchObject({
+      updated: [],
+      blocked: [],
+    });
 
     global.fetch = vi.fn(async () => ({
       ok: true,
       text: async () => 'garbage with no metadata at all ((((',
     }));
-    await expect(updater.checkAndPerformUpdates()).resolves.toEqual({ updated: [], blocked: [] });
+    await expect(updater.checkAndPerformUpdates()).resolves.toMatchObject({
+      updated: [],
+      blocked: [],
+    });
 
     global.fetch = vi.fn(async () => ({
       ok: true,

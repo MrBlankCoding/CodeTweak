@@ -3,6 +3,7 @@ import { GM_API_DEFINITIONS } from '../../shared/constants/gmApiDefinitions.js';
 import {
   normalizeMatchPattern,
   isValidMatchPattern,
+  hostGlobToRegexSource,
   normalizeRunAt,
 } from '../../shared/utils/urls.js';
 
@@ -25,10 +26,15 @@ function buildGrantToApiMapping() {
   grantToGmApi['GM.xmlHttpRequest'] = 'gmXmlhttpRequest';
   grantToGmApi['GM.getResourceUrl'] = 'gmGetResourceURL';
 
+  for (const prefix of ['GM_', 'GM.']) {
+    grantToGmApi[`${prefix}getValues`] = 'gmGetValue';
+    grantToGmApi[`${prefix}setValues`] = 'gmSetValue';
+    grantToGmApi[`${prefix}deleteValues`] = 'gmDeleteValue';
+  }
+
   return grantToGmApi;
 }
 
-// `/pattern/flags` in @include/@exclude is a regex rule; returns its source.
 function parseRegexRule(value) {
   const match = String(value).match(/^\/(.+)\/([a-z]*)$/i);
   if (!match) return null;
@@ -39,6 +45,19 @@ function parseRegexRule(value) {
     return null;
   }
 }
+
+const RESERVED_KEYS = new Set([
+  'gmApis',
+  'matches',
+  'includeRegexes',
+  'excludes',
+  'excludeMatches',
+  'requires',
+  'resources',
+  'injectInto',
+  'runAt',
+  '__proto__',
+]);
 
 function parseUserScriptMetadata(content) {
   const metadata = {
@@ -77,16 +96,29 @@ function parseUserScriptMetadata(content) {
           metadata.includeRegexes.push(regex);
           break;
         }
+
+        if (key.toLowerCase() === 'include' && /^\*[^:]+$/.test(trimmed)) {
+          const source = trimmed.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+          metadata.includeRegexes = [...(metadata.includeRegexes || []), `^${source}$`];
+          break;
+        }
         if (!metadata.matches) metadata.matches = [];
         const normalized = normalizeMatchPattern(trimmed);
-        if (isValidMatchPattern(normalized) && !metadata.matches.includes(normalized)) {
+        const usable = isValidMatchPattern(normalized) || hostGlobToRegexSource(normalized);
+        if (usable && !metadata.matches.includes(normalized)) {
           metadata.matches.push(normalized);
         }
         break;
       }
 
-      case 'exclude':
       case 'exclude-match': {
+        if (!metadata.excludeMatches) metadata.excludeMatches = [];
+        const pattern = normalizeMatchPattern(value.trim());
+        if (!metadata.excludeMatches.includes(pattern)) metadata.excludeMatches.push(pattern);
+        break;
+      }
+
+      case 'exclude': {
         if (!metadata.excludes) metadata.excludes = [];
         const trimmed = value.trim();
         if (!metadata.excludes.includes(trimmed)) metadata.excludes.push(trimmed);
@@ -168,7 +200,7 @@ function parseUserScriptMetadata(content) {
         break;
 
       default:
-        metadata[key] = value;
+        if (!RESERVED_KEYS.has(key)) metadata[key] = value;
     }
   }
 
@@ -191,6 +223,115 @@ function buildApiToGrantMapping() {
 }
 
 const gmApiFlagToGrant = buildApiToGrantMapping();
+
+const INJECT_INTO_NAMES = { main: 'page', isolated: 'content' };
+
+function findMetadataBlock(code) {
+  const match = String(code ?? '').match(
+    /\/\/[ \t]*==UserScript==[\s\S]*?\/\/[ \t]*==\/UserScript==/
+  );
+  return match ? match[0] : null;
+}
+
+function updateMetadataBlock(block, script) {
+  const lines = block.split(/\r?\n/);
+  const footer = lines.pop();
+  const keyOf = (line) => line.match(/^\s*\/\/\s*@([\w-]+)(?=\s|$)/)?.[1].toLowerCase();
+  const parseLine = (line) => parseUserScriptMetadata(`==UserScript==\n${line}\n==/UserScript==`);
+  const format = (key, value) => `// @${key.padEnd(12)} ${value}`;
+
+  const setScalar = (key, value, fallback) => {
+    const index = lines.findIndex((line) => keyOf(line) === key);
+    if (index === -1) {
+      if (value && value !== fallback) lines.push(format(key, value));
+      return;
+    }
+    const current = lines[index].match(/@[\w-]+\s*(.*?)\s*$/)[1];
+    if (current === value) return;
+    if (value)
+      lines[index] = lines[index].replace(
+        /(@[\w-]+)(\s*).*$/,
+        (_, k, gap) => `${k}${gap || ' '}${value}`
+      );
+    else lines.splice(index, 1);
+  };
+
+  // `identify` gives a line's identity, or null for lines to leave alone.
+  const setList = (keys, wanted, identify) => {
+    const missing = new Map(wanted.map(({ id, text }) => [id, text]));
+    let last = -1;
+    for (let i = 0; i < lines.length; i++) {
+      if (!keys.includes(keyOf(lines[i]))) continue;
+      const id = identify(lines[i]);
+      if (id !== null && !wanted.some((item) => item.id === id)) {
+        lines.splice(i--, 1);
+        continue;
+      }
+      missing.delete(id);
+      last = i;
+    }
+    const additions = [...missing.values()].map((text) => format(keys[0], text));
+    lines.splice(last === -1 ? lines.length : last + 1, 0, ...additions);
+  };
+
+  setScalar('name', script.name);
+  setScalar('version', script.version, '1.0.0');
+  setScalar('description', script.description);
+  setScalar('author', script.author, 'Anonymous');
+  setScalar('icon', script.icon);
+  setScalar('license', script.license);
+
+  const currentRunAt = normalizeRunAt(parseLine(lines.join('\n')).runAt, 'document_idle');
+  if (script.runAt && script.runAt !== currentRunAt) {
+    setScalar('run-at', String(script.runAt).replace(/_/g, '-'));
+  }
+  const currentInject = parseLine(lines.join('\n')).injectInto || 'default';
+  if ((script.injectInto || 'default') !== currentInject) {
+    setScalar('inject-into', INJECT_INTO_NAMES[script.injectInto]);
+  }
+
+  setList(
+    ['match', 'include'],
+    (script.targetUrls || []).map((url) => ({ id: normalizeMatchPattern(url), text: url })),
+    (line) => parseLine(line).matches?.[0] ?? null
+  );
+  setList(
+    ['require'],
+    (script.requires || []).map((url) => ({ id: url, text: url })),
+    (line) => parseLine(line).requires?.[0] ?? null
+  );
+  const resourceId = ({ name, url }) => `${name} ${url}`;
+  setList(
+    ['resource'],
+    (script.resources || []).map((res) => ({ id: resourceId(res), text: resourceId(res) })),
+    (line) => {
+      const [resource] = parseLine(line).resources || [];
+      return resource ? resourceId(resource) : null;
+    }
+  );
+
+  const grants = Object.keys(gmApiFlagToGrant).filter((flag) => script[flag]);
+  const hadGrants = lines.some((line) => keyOf(line) === 'grant');
+  setList(
+    ['grant'],
+    grants.map((flag) => ({ id: flag, text: gmApiFlagToGrant[flag] })),
+    (line) => {
+      if (/@grant\s+none\s*$/.test(line)) return grants.length > 0 ? 'none' : null;
+      return Object.keys(parseLine(line).gmApis)[0] ?? null;
+    }
+  );
+  if (hadGrants && !lines.some((line) => keyOf(line) === 'grant')) {
+    lines.push(format('grant', 'none'));
+  }
+
+  return [...lines, footer].join('\n');
+}
+
+function applyMetadata(code, script) {
+  const block = findMetadataBlock(code);
+  if (!block) return `${buildMetadata(script)}\n\n${code}`;
+  return code.replace(block, () => updateMetadataBlock(block, script));
+}
 
 function buildMetadata(script, useModernStyle = false) {
   const lines = [];
@@ -217,6 +358,7 @@ function buildMetadata(script, useModernStyle = false) {
   }
   (script.includeRegexes || []).forEach((source) => push('include', `/${source}/`));
   (script.excludes || []).forEach((rule) => push('exclude', rule));
+  (script.excludeMatches || []).forEach((rule) => push('exclude-match', rule));
   (script.connect || []).forEach((host) => push('connect', host));
   if (script.noframes) lines.push('// @noframes');
 
@@ -224,6 +366,10 @@ function buildMetadata(script, useModernStyle = false) {
   if (runAt) {
     push('run-at', String(runAt).replace(/_/g, '-'));
   }
+
+  push('inject-into', INJECT_INTO_NAMES[script.injectInto]);
+  push('updateURL', script.updateURL);
+  push('downloadURL', script.downloadURL);
 
   if (script.requires && script.requires.length) {
     script.requires.forEach((url) => push('require', url));
@@ -280,6 +426,9 @@ function scriptFieldsFromMetadata(metadata) {
   fields.requires = Array.isArray(metadata.requires) ? [...metadata.requires] : [];
   fields.resources = Array.isArray(metadata.resources) ? [...metadata.resources] : [];
   fields.excludes = Array.isArray(metadata.excludes) ? [...metadata.excludes] : [];
+  fields.excludeMatches = Array.isArray(metadata.excludeMatches)
+    ? [...metadata.excludeMatches]
+    : [];
   fields.includeRegexes = Array.isArray(metadata.includeRegexes)
     ? [...metadata.includeRegexes]
     : [];
@@ -302,6 +451,8 @@ function scriptFieldsFromMetadata(metadata) {
 export {
   parseUserScriptMetadata,
   extractMetadataBlock,
+  findMetadataBlock,
+  applyMetadata,
   buildMetadata,
   scriptFieldsFromMetadata,
   GM_API_FLAGS,

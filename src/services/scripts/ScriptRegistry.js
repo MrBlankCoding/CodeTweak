@@ -1,10 +1,6 @@
 import logger from '../../shared/utils/logger.js';
-import {
-  urlMatchesPattern,
-  normalizeMatchPattern,
-  normalizeRunAt,
-} from '../../shared/utils/urls.js';
-import { gateFor } from './adapter/scriptNormalizer.js';
+import { normalizeMatchPattern, normalizeRunAt } from '../../shared/utils/urls.js';
+import { scriptMatchesUrl } from './adapter/scriptNormalizer.js';
 import { withScriptsLock } from '../storage/StorageService.js';
 
 function isQuotaError(error) {
@@ -138,21 +134,7 @@ export class ScriptRegistry {
       if (!script.enabled) return false;
       if (normalizedRunAt && normalizeRunAt(script.runAt) !== normalizedRunAt) return false;
 
-      const targetsMatch = script.targetUrls.some((target) => urlMatchesPattern(url, target));
-      const gate = gateFor(script);
-      const regexMatch = gate.includeRegexes.some((source) => testRegexSource(source, url));
-      if (!targetsMatch && !regexMatch) return false;
-      if (gate.excludeRegexes.some((source) => testRegexSource(source, url))) return false;
-
-      return true;
+      return scriptMatchesUrl(script, url);
     });
-  }
-}
-
-function testRegexSource(source, url) {
-  try {
-    return new RegExp(source, 'i').test(url);
-  } catch {
-    return false;
   }
 }

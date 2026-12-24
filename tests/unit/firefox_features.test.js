@@ -121,7 +121,9 @@ describe('FirefoxPortHub', () => {
     });
 
     const commands = await hub.listMenuCommands(1, 20);
-    expect(commands).toEqual([{ commandId: 's:1', caption: 'Go', scriptName: 'S', frameId: 0 }]);
+    expect(commands).toEqual([
+      { commandId: 's:1', caption: 'Go', scriptName: 'S', autoClose: true, frameId: 0 },
+    ]);
     expect(hub.requests.size).toBe(0);
   });
 

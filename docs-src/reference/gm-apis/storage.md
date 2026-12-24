@@ -35,6 +35,17 @@ const settings = GM_getValue('settings', { theme: 'light', fontSize: 14 });
 
 Objects and arrays are returned as copies. Changing the returned object doesn't change what's saved until you call `GM_setValue` again.
 
+## GM_getValues, GM_setValues, GM_deleteValues
+
+Read, save, or delete several values at once. They're available with the `GM_getValue`, `GM_setValue`, and `GM_deleteValue` grants, or under their own names.
+
+```javascript
+GM_setValues({ theme: 'dark', fontSize: 16 });
+GM_getValues(['theme', 'fontSize']); // only the ones that are saved
+GM_getValues({ theme: 'light', zoom: 1 }); // with defaults
+GM_deleteValues(['theme', 'fontSize']);
+```
+
 ## GM_deleteValue
 
 Deletes a saved value.
@@ -83,11 +94,11 @@ GM_removeValueChangeListener(id);
 
 ## Limits
 
-| Limit                       | Value                |
-| --------------------------- | -------------------- |
-| Name length                 | 256 characters       |
-| Size of one value           | About 100 KB as JSON |
-| Number of values per script | 1,000                |
+| Limit                       | Value              |
+| --------------------------- | ------------------ |
+| Name length                 | 256 characters     |
+| Size of one value           | About 5 MB as JSON |
+| Number of values per script | 10,000             |
 
 Saving past a limit fails. With `GM.setValue`, the promise rejects with the reason.
 

@@ -315,6 +315,7 @@ export async function createExtension({ settings = {}, server = {}, browser = 'c
         atob,
         btoa,
         TextEncoder,
+        URL,
         TextDecoder,
         Blob: dom.window.Blob,
         DOMParser: dom.window.DOMParser,

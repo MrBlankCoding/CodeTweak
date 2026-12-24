@@ -33,6 +33,7 @@ class BackgroundState {
 
   cleanupTab(tabId) {
     this.push.removeTab(tabId).catch(() => {});
+    this.push.tabClosed(tabId).catch(() => {});
   }
 }
 

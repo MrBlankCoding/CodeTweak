@@ -41,6 +41,8 @@ Drag `.js` or `.txt` userscript files onto the [dashboard](/guide/dashboard#impo
 
 Once a day, CodeTweak checks each installed script for a newer version, using its `@updateURL`, `@downloadURL`, or the Greasy Fork page it came from. A version is newer when its `@version` number is higher.
 
+To check right away, click **Check for updates** in the [dashboard](/guide/dashboard). This also offers updates you discarded earlier.
+
 Most updates are applied without asking. An update waits for your review instead if:
 
 - it asks for **more permissions**: new `@grant` APIs, new sites in `@match` or `@include`, or new servers in `@connect`; or
@@ -53,6 +55,8 @@ A script with an update waiting shows a circular-arrows button in the [dashboard
 - **Added grants:** new GM APIs the script wants.
 - **Added URL matches:** new pages the script wants to run on.
 - **Expanded @connect:** new servers it wants to contact.
+
+The dialog also shows the code changes line by line, with invisible characters written out as codes such as `⟨U+202E⟩`. If the update changes on the server while you're reading, CodeTweak won't apply it and asks you to review it again.
 
 Then click **Apply update** or **Discard update**. Your current version is saved in the editor's [Version History](/guide/editor#version-history) before an update replaces it, so you can go back if something breaks.
 

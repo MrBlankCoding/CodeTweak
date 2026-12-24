@@ -3,7 +3,7 @@
     "message": "CodeTweak"
   },
   "appDescription": {
-    "message": "Create and manage custom JavaScript scripts for any website"
+    "message": "Userscript manager with a built-in code editor. Write, install, and safely update scripts that customize any website."
   },
   "sidebarScripts": {
     "message": "Scripts"
@@ -43,6 +43,9 @@
   },
   "scriptsPageLoad": {
     "message": "Page Load"
+  },
+  "scriptsCheckUpdates": {
+    "message": "Check for updates"
   },
   "scriptsName": {
     "message": "Name"

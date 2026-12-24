@@ -23,11 +23,11 @@ describe('ClipboardService', () => {
     expect(result).toEqual({ result: null });
   });
 
-  it('returns error for text exceeding 100KB', async () => {
+  it('returns error for text exceeding 5MB', async () => {
     globalThis.chrome = { runtime: {} };
     const svc = new ClipboardService();
-    const result = await svc.setClipboard('x'.repeat(100_001), {}, vi.fn());
-    expect(result).toEqual({ error: 'Clipboard data exceeds 100KB limit.' });
+    const result = await svc.setClipboard('x'.repeat(5_000_001), {}, vi.fn());
+    expect(result).toEqual({ error: 'Clipboard data exceeds 5MB limit.' });
   });
 
   it('writes from the background page on Firefox instead of injecting into the tab', async () => {
@@ -47,7 +47,7 @@ describe('ClipboardService', () => {
   it('uses offscreen document when available', async () => {
     const setupFn = vi.fn();
     globalThis.chrome = {
-      runtime: { sendMessage: vi.fn() },
+      runtime: { sendMessage: vi.fn(async () => ({ success: true })) },
       offscreen: { createDocument: vi.fn(), hasDocument: vi.fn() },
     };
     const svc = new ClipboardService();
@@ -56,11 +56,21 @@ describe('ClipboardService', () => {
     expect(result).toEqual({ result: null });
   });
 
+  it('does not report success when the offscreen copy fails', async () => {
+    globalThis.chrome = {
+      runtime: { sendMessage: vi.fn(async () => ({ success: false, error: 'rejected' })) },
+      offscreen: { createDocument: vi.fn(), hasDocument: vi.fn() },
+    };
+    navigator.clipboard = undefined;
+    const result = await new ClipboardService().setClipboard('hi', {}, vi.fn());
+    expect(result.error).toMatch(/unavailable/);
+  });
+
   it('falls back to scripting when offscreen fails', async () => {
     globalThis.chrome = {
       runtime: { sendMessage: vi.fn() },
       offscreen: { createDocument: vi.fn(), hasDocument: vi.fn() },
-      scripting: { executeScript: vi.fn(async () => {}) },
+      scripting: { executeScript: vi.fn(async () => [{ result: true }]) },
     };
     const setupFn = vi.fn(async () => {
       throw new Error('offscreen fail');

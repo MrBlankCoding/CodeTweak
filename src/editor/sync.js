@@ -1,5 +1,9 @@
 import logger from '../shared/utils/logger.js';
-import { buildMetadata, parseUserScriptMetadata } from '../services/scripts/MetadataParser.js';
+import {
+  applyMetadata,
+  findMetadataBlock,
+  parseUserScriptMetadata,
+} from '../services/scripts/MetadataParser.js';
 import { normalizeRunAt } from '../shared/utils/urls.js';
 
 export class MetadataSync {
@@ -15,11 +19,10 @@ export class MetadataSync {
   syncHeaderToSidebar() {
     try {
       const currentCode = this.codeEditorManager.getValue();
-      const headerMatch = currentCode.match(/\/\/ ==UserScript==[\s\S]*?\/\/ ==\/UserScript==/);
+      const header = findMetadataBlock(currentCode);
+      if (!header) return;
 
-      if (!headerMatch) return;
-
-      const metadata = parseUserScriptMetadata(headerMatch[0]);
+      const metadata = parseUserScriptMetadata(header);
       const updateField = (field, value) => {
         const element = this.elements[field];
         if (value && element && document.activeElement !== element) {
@@ -34,6 +37,7 @@ export class MetadataSync {
       updateField('scriptLicense', metadata.license);
       updateField('scriptIcon', metadata.icon);
       updateField('runAt', metadata.runAt && normalizeRunAt(metadata.runAt, ''));
+      updateField('injectInto', metadata.injectInto);
 
       if (this.elements.urlList) this.elements.urlList.innerHTML = '';
       if (Array.isArray(metadata.matches)) {
@@ -73,19 +77,7 @@ export class MetadataSync {
     this.state.isUpdatingFromSidebar = true;
     try {
       const scriptData = this.gatherScriptData();
-      const metadata = buildMetadata(scriptData);
-      const currentCode = this.codeEditorManager.getValue();
-      const existingHeaderMatch = currentCode.match(
-        /\/\/ ==UserScript==[\s\S]*?\/\/ ==\/UserScript==/
-      );
-
-      let newCode;
-      if (existingHeaderMatch) {
-        newCode = currentCode.replace(existingHeaderMatch[0], metadata);
-      } else {
-        newCode = metadata + '\n\n' + currentCode;
-      }
-
+      const newCode = applyMetadata(this.codeEditorManager.getValue(), scriptData);
       this.codeEditorManager.setValue(newCode);
     } finally {
       this.state.isUpdatingFromSidebar = false;

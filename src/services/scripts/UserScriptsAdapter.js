@@ -9,6 +9,7 @@ import {
   buildGmInfo,
   gateFor,
   excludeGlobsFor,
+  normalizeExcludeMatches,
   matchPatternToRegexSource,
 } from './adapter/scriptNormalizer.js';
 import { buildRuntimeBootstrap, buildErrorBridgeCode } from './adapter/bootstrapBuilder.js';
@@ -127,6 +128,8 @@ export class UserScriptsAdapter {
     };
     const excludeGlobs = excludeGlobsFor(script);
     if (excludeGlobs.length > 0) registration.excludeGlobs = excludeGlobs;
+    const excludeMatches = normalizeExcludeMatches(script);
+    if (excludeMatches.length > 0) registration.excludeMatches = excludeMatches;
     return registration;
   }
 

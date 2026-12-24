@@ -1,4 +1,4 @@
-import { scriptMatchesUrl } from '../gmApiHandler.js';
+import { scriptMatchesUrl } from '../../services/scripts/adapter/scriptNormalizer.js';
 
 export function createMessageHandlers({
   state,
@@ -82,9 +82,21 @@ export function createMessageHandlers({
       return { success: firefoxHub.runMenuCommand(message.tabId, frameId, message.commandId) };
     },
 
+    checkForUpdates: async () => {
+      if (!scriptUpdater) throw new Error('Update service unavailable.');
+      return scriptUpdater.checkAndPerformUpdates({ force: true });
+    },
+
+    previewScriptUpdate: async (message) => {
+      if (!scriptUpdater) throw new Error('Update service unavailable.');
+      const { ok, error, ...preview } = await scriptUpdater.previewPendingUpdate(message?.scriptId);
+      if (!ok) throw new Error(error);
+      return preview;
+    },
+
     applyScriptUpdate: async (message) => {
       if (!scriptUpdater) throw new Error('Update service unavailable.');
-      const result = await scriptUpdater.applyPendingUpdate(message?.scriptId);
+      const result = await scriptUpdater.applyPendingUpdate(message?.scriptId, message?.codeHash);
       if (!result.ok) throw new Error(result.error);
       return { success: true, version: result.version };
     },

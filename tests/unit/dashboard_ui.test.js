@@ -5,6 +5,7 @@ import {
   updateWebsiteFilterOptions,
   updateScriptsList,
   showNotification,
+  openUpdateReviewModal,
 } from '../../src/dashboard/dashboard-ui.js';
 
 describe('dashboard-ui', () => {
@@ -143,5 +144,73 @@ describe('dashboard-ui', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe('update review dialog', () => {
+    beforeEach(() => {
+      // jsdom has no modal dialog support.
+      HTMLDialogElement.prototype.showModal = vi.fn(function () {
+        this.open = true;
+      });
+      HTMLDialogElement.prototype.close = vi.fn(function () {
+        this.open = false;
+        this.dispatchEvent(new Event('close'));
+      });
+    });
+
+    const pending = { id: 's1', name: 'A', version: '1.0', updateInfo: { pendingVersion: '1.1' } };
+    const preview = {
+      pendingVersion: '1.1',
+      currentCode: 'one\ntwo',
+      newCode: 'one\n<b>\u202E2</b>',
+      codeHash: 'h1',
+    };
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    it('opens as a modal and applies the update', async () => {
+      global.decideScriptUpdate = vi.fn(async () => {});
+      await openUpdateReviewModal(pending, async () => preview);
+      const dialog = document.getElementById('updateReviewModal');
+      expect(dialog.showModal).toHaveBeenCalledOnce();
+      expect(dialog.textContent).toContain('1.0 → 1.1');
+
+      dialog.querySelector('.btn-primary').click();
+      await settle();
+      expect(global.decideScriptUpdate).toHaveBeenCalledWith('s1', true, 'h1');
+      expect(document.getElementById('updateReviewModal')).toBeNull();
+    });
+
+    it('shows the code diff as text, revealing hidden characters', async () => {
+      await openUpdateReviewModal(pending, async () => preview);
+      const text = (selector) => document.querySelector(`${selector} .diff-text`).textContent;
+      expect(text('.diff-removed')).toBe('- two');
+      expect(text('.diff-added')).toBe('+ <b>⟨U+202E⟩2</b>');
+    });
+
+    it('only allows applying once the code has been shown', async () => {
+      let fail;
+      const opened = openUpdateReviewModal(
+        pending,
+        () => new Promise((_, reject) => (fail = reject))
+      );
+      const apply = document.querySelector('#updateReviewModal .btn-primary');
+      expect(apply.disabled).toBe(true);
+      fail(new Error('offline'));
+      await opened;
+      expect(apply.disabled).toBe(true);
+      expect(document.querySelector('.update-review-diff').textContent).toMatch(/offline/);
+      expect(document.querySelector('#updateReviewModal .btn-secondary').disabled).toBe(false);
+    });
+
+    it('closes when the action fails so the error toast is visible', async () => {
+      global.decideScriptUpdate = vi.fn(async () => {
+        throw new Error('offline');
+      });
+      await openUpdateReviewModal(pending, async () => preview);
+      document.querySelector('#updateReviewModal .btn-secondary').click();
+      await settle();
+      expect(global.decideScriptUpdate).toHaveBeenCalledWith('s1', false, 'h1');
+      expect(document.getElementById('updateReviewModal')).toBeNull();
+    });
   });
 });

@@ -1,11 +1,15 @@
+import { isValidMatchPattern, normalizeMatchPattern } from '../../shared/utils/urls.js';
+
 export class FormValidator {
   constructor(elements) {
     this.elements = elements;
   }
 
-  validateForm() {
+  // `hasIncludeRules`: the header has regex @include lines, which the sidebar
+  // can't list but which are enough to run on.
+  validateForm({ hasIncludeRules = false } = {}) {
     const validations = [
-      this.validateTargetUrls(),
+      this.validateTargetUrls(hasIncludeRules),
       this.validateRunAt(),
       this.validateIconUrl(),
       this.validateRequireUrls(),
@@ -15,24 +19,20 @@ export class FormValidator {
     return validations.every((validation) => validation.isValid);
   }
 
-  validateTargetUrls() {
+  validateTargetUrls(hasIncludeRules = false) {
     const urlList = Array.from(document.querySelectorAll('.url-item')).map(
       (item) => item.dataset.url
     );
     const currentUrl = this.elements.targetUrl.value.trim();
 
-    if (urlList.length === 0 && !currentUrl) {
+    if (urlList.length === 0 && !currentUrl && !hasIncludeRules) {
       this.showValidationError('Please add at least one target URL.');
       return { isValid: false };
     }
 
-    if (currentUrl) {
-      try {
-        new URL(currentUrl);
-      } catch {
-        this.showValidationError('The target URL must be a valid http(s) URL.');
-        return { isValid: false };
-      }
+    if (currentUrl && !isValidMatchPattern(normalizeMatchPattern(currentUrl))) {
+      this.showValidationError('The target URL must be a valid URL or match pattern.');
+      return { isValid: false };
     }
     return { isValid: true };
   }

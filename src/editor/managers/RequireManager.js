@@ -45,7 +45,6 @@ export class RequireManager extends BaseUIComponent {
     item.appendChild(span);
     item.appendChild(button);
     this.elements.requireList.appendChild(item);
-    this.emit('requireAdded', { url });
     this.emit('sidebarChanged');
   }
 

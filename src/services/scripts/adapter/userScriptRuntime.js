@@ -9,6 +9,7 @@ export function createUserScriptApi(config, installBridge = null) {
   const cache = new Map();
   const valueListeners = new Map();
   const notificationCallbacks = new Map();
+  const openedTabs = new Map();
   let counter = 0;
 
   // @include regexes / @exclude rules that match patterns can't express.
@@ -42,6 +43,14 @@ export function createUserScriptApi(config, installBridge = null) {
       fn(...args);
     } catch (error) {
       console.error(`[CodeTweak] ${config.scriptName} callback error`, error);
+    }
+  };
+
+  const absoluteUrl = (url) => {
+    try {
+      return new URL(String(url), location.href).href;
+    } catch {
+      return String(url ?? '');
     }
   };
 
@@ -126,6 +135,12 @@ export function createUserScriptApi(config, installBridge = null) {
         notificationCallbacks.delete(data.callbackId);
         call(callbacks.ondone);
       }
+    } else if (type === 'tabClosed') {
+      const tab = openedTabs.get(data.callbackId);
+      if (!tab) return;
+      openedTabs.delete(data.callbackId);
+      tab.closed = true;
+      call(tab.onclose);
     }
   });
 
@@ -170,6 +185,26 @@ export function createUserScriptApi(config, installBridge = null) {
 
   const listValues = () => Array.from(cache.keys());
 
+  // getValues(['a', 'b']) returns the stored ones; getValues({ a: 1 }) fills in defaults.
+  const getValues = (keys) => {
+    if (Array.isArray(keys)) {
+      return Object.fromEntries(
+        keys.filter((name) => cache.has(name)).map((name) => [name, getValue(name)])
+      );
+    }
+    return Object.fromEntries(
+      Object.entries(keys || {}).map(([name, fallback]) => [name, getValue(name, fallback)])
+    );
+  };
+
+  const setValues = (values) =>
+    Promise.all(Object.entries(values || {}).map(([name, value]) => setValue(name, value))).then(
+      () => undefined
+    );
+
+  const deleteValues = (names) =>
+    Promise.all((Array.isArray(names) ? names : []).map(deleteValue)).then(() => undefined);
+
   const addValueChangeListener = (name, callback) => {
     if (typeof name !== 'string' || typeof callback !== 'function') return undefined;
     const id = ++counter;
@@ -184,14 +219,30 @@ export function createUserScriptApi(config, installBridge = null) {
 
   const openInTab = (url, options = {}) => {
     const normalized = typeof options === 'boolean' ? { active: !options } : options || {};
-    return send('openInTab', {
-      url: String(url),
-      options: {
-        active: normalized.active,
-        insert: normalized.insert,
-        setParent: normalized.setParent,
+    const active = normalized.active ?? (normalized.loadInBackground ? false : undefined);
+    const callbackId = `t${++counter}`;
+    let closeRequested = false;
+    const tab = {
+      closed: false,
+      onclose: null,
+      close() {
+        closeRequested = true;
+        opened.then(() => send('closeTab', { callbackId })).catch(() => {});
       },
+    };
+    openedTabs.set(callbackId, tab);
+    wantPushes();
+    const opened = send('openInTab', {
+      url: absoluteUrl(url),
+      options: { active, insert: normalized.insert, setParent: normalized.setParent },
+      callbackId,
     });
+    opened.catch((error) => {
+      openedTabs.delete(callbackId);
+      tab.closed = true;
+      if (!closeRequested) console.warn('[CodeTweak] GM_openInTab', error);
+    });
+    return { tab, opened };
   };
 
   // Supports both GM_notification(details, ondone) and the legacy
@@ -212,6 +263,7 @@ export function createUserScriptApi(config, installBridge = null) {
       details: {
         title: typeof options.title === 'string' ? options.title : undefined,
         text: options.text,
+        image: options.image ? absoluteUrl(options.image) : undefined,
         silent: options.silent,
         timeout: options.timeout,
       },
@@ -219,11 +271,20 @@ export function createUserScriptApi(config, installBridge = null) {
     });
   };
 
-  const setClipboard = (data) => send('setClipboard', { data: String(data ?? '') });
+  // `info` is "text", "html", a MIME type, or { type, mimetype }.
+  const setClipboard = (data, info, callback) => {
+    const type = info && typeof info === 'object' ? info.mimetype || info.type : info;
+    return send('setClipboard', { data: String(data ?? ''), type }).then(() => call(callback));
+  };
 
   const download = (details, name) => {
     const opts = details && typeof details === 'object' ? details : { url: details, name };
-    return send('download', { url: opts.url, name: opts.name }).then(
+    return send('download', {
+      url: absoluteUrl(opts.url),
+      name: opts.name,
+      saveAs: opts.saveAs,
+      conflictAction: opts.conflictAction,
+    }).then(
       (result) => {
         call(opts.onload, result);
         return result;
@@ -242,9 +303,42 @@ export function createUserScriptApi(config, installBridge = null) {
     return bytes.buffer;
   };
 
+  const bufferToBase64 = (buffer) => {
+    const bytes = new Uint8Array(buffer);
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(binary);
+  };
+
+  // Messages are JSON, so non-text bodies travel as base64 along with the
+  // Content-Type the browser would have sent for them.
+  const encodeBody = async (data) => {
+    if (data === undefined || data === null) return {};
+    if (typeof data !== 'object') return { data: String(data) };
+    const proto = Object.getPrototypeOf(data);
+    if (Array.isArray(data) || proto === null || proto === Object.prototype) {
+      return { data: JSON.stringify(data) };
+    }
+    const encoded = new Response(data);
+    return {
+      dataBase64: bufferToBase64(await encoded.arrayBuffer()),
+      dataType: encoded.headers.get('content-type') || undefined,
+    };
+  };
+
   const decodeResponse = (raw, responseType, context) => {
     const response = { ...raw, context };
     delete response.responseBase64;
+    Object.defineProperty(response, 'responseXML', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        const type = /xml/i.test(raw.mime || '') ? 'text/xml' : 'text/html';
+        return raw.responseText ? new DOMParser().parseFromString(raw.responseText, type) : null;
+      },
+    });
     if (responseType === 'arraybuffer') {
       response.response = base64ToBuffer(raw.responseBase64);
     } else if (responseType === 'blob') {
@@ -254,7 +348,7 @@ export function createUserScriptApi(config, installBridge = null) {
     } else if (responseType === 'document') {
       response.response = new DOMParser().parseFromString(
         raw.responseText || '',
-        raw.mime || 'text/html'
+        /xml/i.test(raw.mime || '') ? 'text/xml' : 'text/html'
       );
     }
     return response;
@@ -266,15 +360,25 @@ export function createUserScriptApi(config, installBridge = null) {
     const context = details.context;
     const request = toCloneable({
       method: details.method,
-      url: String(details.url ?? ''),
+      url: absoluteUrl(details.url),
       headers: details.headers,
-      data: typeof details.data === 'string' ? details.data : undefined,
       timeout: details.timeout,
       responseType: details.responseType,
       anonymous: details.anonymous,
+      overrideMimeType: details.overrideMimeType,
+      user: details.user,
+      password: details.password,
     });
 
-    const promise = send('xmlhttpRequest', { details: request, requestId }).then(
+    const start = async () => {
+      const body = await encodeBody(details.data);
+      if (aborted) throw new Error('Request aborted.');
+      const pending = send('xmlhttpRequest', { details: { ...request, ...body }, requestId });
+      call(details.onloadstart, { readyState: 1, status: 0, finalUrl: request.url, context });
+      return pending;
+    };
+
+    const promise = start().then(
       (raw) => {
         const response = decodeResponse(raw || {}, details.responseType, context);
         if (!aborted) {
@@ -320,12 +424,16 @@ export function createUserScriptApi(config, installBridge = null) {
     return style;
   };
 
+  const defaultParentFor = (tag) =>
+    (/^(script|link|style|meta)$/i.test(tag) ? document.head : document.body) ||
+    document.head ||
+    document.body ||
+    document.documentElement;
+
   // GM_addElement(tag, attributes) or GM_addElement(parent, tag, attributes).
   const addElement = (...args) => {
     const [parent, tag, attributes] =
-      typeof args[0] === 'string'
-        ? [document.head || document.body || document.documentElement, args[0], args[1]]
-        : args;
+      typeof args[0] === 'string' ? [defaultParentFor(args[0]), args[0], args[1]] : args;
     if (!parent || typeof tag !== 'string') return null;
     const element = document.createElement(tag);
     for (const [key, value] of Object.entries(attributes || {})) {
@@ -344,6 +452,7 @@ export function createUserScriptApi(config, installBridge = null) {
       scriptId,
       scriptName: config.scriptName,
       caption,
+      autoClose: opts.autoClose !== false,
       accessKey: typeof opts.accessKey === 'string' ? opts.accessKey : undefined,
       onClick,
     });
@@ -418,10 +527,36 @@ export function createUserScriptApi(config, installBridge = null) {
     gmListValues: [listValues, () => Promise.resolve(listValues())],
     gmAddValueChangeListener: [addValueChangeListener, addValueChangeListener],
     gmRemoveValueChangeListener: [removeValueChangeListener, removeValueChangeListener],
-    gmOpenInTab: [openInTab, openInTab],
-    gmNotification: [notification, notification],
-    gmSetClipboard: [setClipboard, setClipboard],
-    gmDownload: [download, download],
+    gmOpenInTab: [
+      (url, options) => openInTab(url, options).tab,
+      async (url, options) => {
+        const { tab, opened } = openInTab(url, options);
+        await opened;
+        return tab;
+      },
+    ],
+    gmNotification: [
+      (...args) => {
+        notification(...args).catch((error) => console.warn('[CodeTweak] GM_notification', error));
+      },
+      notification,
+    ],
+    gmSetClipboard: [
+      (...args) => {
+        const copied = setClipboard(...args);
+        copied.catch((error) => console.warn('[CodeTweak] GM_setClipboard', error));
+        return copied;
+      },
+      setClipboard,
+    ],
+    gmDownload: [
+      (...args) => {
+        const started = download(...args);
+        started.catch((error) => console.warn('[CodeTweak] GM_download', error));
+        return started;
+      },
+      download,
+    ],
     gmXmlhttpRequest: [
       (details) => {
         const request = xmlhttpRequest(details);
@@ -449,6 +584,24 @@ export function createUserScriptApi(config, installBridge = null) {
     } else {
       scope[legacyName] = unavailable(legacyName);
       GM[modernName] = async () => unavailable(legacyName)();
+    }
+  }
+
+  if (isUserScriptWorld) {
+    const batch = [
+      ['gmGetValue', 'getValues', getValues, async (keys) => getValues(keys)],
+      ['gmSetValue', 'setValues', setValues, setValues],
+      ['gmDeleteValue', 'deleteValues', deleteValues, deleteValues],
+    ];
+    for (const [flag, name, legacy, modern] of batch) {
+      if (!enabled[flag]) continue;
+      GM[name] = modern;
+      scope[`GM_${name}`] = (...args) => {
+        const result = legacy(...args);
+        if (flag === 'gmGetValue') return result;
+        result.catch((error) => console.warn(`[CodeTweak] GM_${name}`, error));
+        return undefined;
+      };
     }
   }
 

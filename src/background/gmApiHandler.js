@@ -1,32 +1,11 @@
 import { handleCrossOriginXmlhttpRequest, abortCrossOriginRequest } from './networkService.js';
 import { scriptValuesKey } from '../services/storage/StorageService.js';
-import { urlMatchesPattern } from '../shared/utils/urls.js';
 import { ClipboardService } from '../services/ClipboardService.js';
 import { NotificationService } from '../services/NotificationService.js';
 import { DownloadService } from '../services/DownloadService.js';
 import { storeScriptError } from './errorLogger.js';
-import { gateFor } from '../services/scripts/adapter/scriptNormalizer.js';
+import { scriptMatchesUrl } from '../services/scripts/adapter/scriptNormalizer.js';
 
-function testRegexSource(source, url) {
-  try {
-    return new RegExp(source, 'i').test(url);
-  } catch {
-    return false;
-  }
-}
-
-// Check a scripts URL and if it works with REGREX
-export function scriptMatchesUrl(script, url) {
-  const targets = Array.isArray(script.targetUrls) ? script.targetUrls : [];
-  const gate = gateFor(script);
-  const admitted =
-    targets.some((pattern) => typeof pattern === 'string' && urlMatchesPattern(url, pattern)) ||
-    gate.includeRegexes.some((source) => testRegexSource(source, url));
-  return admitted && !gate.excludeRegexes.some((source) => testRegexSource(source, url));
-}
-
-// @connect: no list (or "*") allows any host; "self" is the page's host; a
-// plain or "*."-prefixed entry allows that domain and its subdomains.
 export function isHostAllowedByConnect(connect, url, senderUrl) {
   if (!Array.isArray(connect) || connect.length === 0 || connect.includes('*')) return true;
   let host;
@@ -49,6 +28,9 @@ export function isHostAllowedByConnect(connect, url, senderUrl) {
   });
 }
 
+const MAX_VALUE_BYTES = 5_000_000;
+const MAX_VALUE_KEYS = 10_000;
+
 const STORAGE_FLAGS = [
   'gmSetValue',
   'gmGetValue',
@@ -62,6 +44,7 @@ const FLAG_FOR_ACTION = {
   setValue: 'gmSetValue',
   deleteValue: 'gmDeleteValue',
   openInTab: 'gmOpenInTab',
+  closeTab: 'gmOpenInTab',
   notification: 'gmNotification',
   setClipboard: 'gmSetClipboard',
   download: 'gmDownload',
@@ -88,6 +71,7 @@ export class GMAPIHandler {
   constructor(scriptId, sender, state) {
     this.scriptId = scriptId;
     this.sender = sender;
+    this.script = null;
     this.state = state;
     this.storageKey = scriptValuesKey(scriptId);
 
@@ -105,6 +89,8 @@ export class GMAPIHandler {
     if (!script || script.enabled === false) {
       return 'Unknown or disabled script.';
     }
+
+    this.script = script;
 
     // bind caller to script's targetUrls and @connect list
     const senderUrl = this.sender?.url || this.sender?.tab?.url;
@@ -154,12 +140,12 @@ export class GMAPIHandler {
     } catch {
       return { error: 'Value is not serializable' };
     }
-    if (size > 100_000) return { error: 'Value exceeds 100KB limit' };
+    if (size > MAX_VALUE_BYTES) return { error: 'Value exceeds 5MB limit' };
 
     const outcome = await withValueLock(this.storageKey, async () => {
       const values = await this.getStorage();
-      if (!(name in values) && Object.keys(values).length >= 1000) {
-        return { error: 'Value store is full (1000 keys max)' };
+      if (!(name in values) && Object.keys(values).length >= MAX_VALUE_KEYS) {
+        return { error: `Value store is full (${MAX_VALUE_KEYS} keys max)` };
       }
       const oldValue = values[name];
       values[name] = value;
@@ -201,6 +187,13 @@ export class GMAPIHandler {
 
     return await handleCrossOriginXmlhttpRequest(details, {
       abortKey: typeof requestId === 'string' ? this.requestKey(requestId) : undefined,
+      // A listed host may redirect elsewhere; the script must not see that.
+      isAllowedUrl: (url) =>
+        isHostAllowedByConnect(
+          this.script?.connect,
+          url,
+          this.sender?.url || this.sender?.tab?.url
+        ),
     });
   }
 
@@ -223,7 +216,7 @@ export class GMAPIHandler {
     return response;
   }
 
-  async openInTab({ url, options = {} }) {
+  async openInTab({ url, options = {}, callbackId }) {
     if (!url || typeof url !== 'string' || !/^https?:\/\//i.test(url)) {
       return { error: 'Only http(s) URLs may be opened.' };
     }
@@ -239,14 +232,30 @@ export class GMAPIHandler {
 
     try {
       const tab = await chrome.tabs.create(createOptions);
+      if (typeof tab?.id === 'number' && typeof callbackId === 'string') {
+        await this.state.push?.trackTab(tab.id, this.scriptId, callbackId, this.sender);
+      }
       return { result: { tabId: tab?.id ?? null } };
     } catch (error) {
       return { error: error.message };
     }
   }
 
-  async setClipboard({ data, setupOffscreenDocument }) {
-    return await this.clipboardService.setClipboard(data, this.sender, setupOffscreenDocument);
+  // Only tabs this document opened with GM_openInTab can be closed.
+  async closeTab({ callbackId }) {
+    const tabId = await this.state.push?.findTab(this.scriptId, callbackId, this.sender);
+    if (typeof tabId !== 'number') return { error: 'Tab not found.' };
+    await chrome.tabs.remove(tabId);
+    return { result: null };
+  }
+
+  async setClipboard({ data, type, setupOffscreenDocument }) {
+    return await this.clipboardService.setClipboard(
+      data,
+      this.sender,
+      setupOffscreenDocument,
+      type
+    );
   }
 
   async download(args) {

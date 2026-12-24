@@ -12,6 +12,7 @@ export const GM_API_ACTIONS = new Set([
   'xhrAbort',
   'reportError',
   'openInTab',
+  'closeTab',
   'notification',
   'setClipboard',
   'download',
@@ -45,9 +46,7 @@ export class MessageRouter {
       return true;
     }
 
-    if (message.type !== 'offscreen-clipboard-response') {
-      sendResponse({ error: 'Unknown action' });
-    }
+    sendResponse({ error: 'Unknown action' });
     return false;
   }
 

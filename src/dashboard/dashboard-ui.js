@@ -1,9 +1,10 @@
 import logger from '../shared/utils/logger.js';
 import { formatUrlPattern, formatRunAt } from '../shared/utils/urls.js';
 import { createIcon } from '../shared/utils/icons.js';
+import { collapseUnchanged, diffLines } from '../shared/utils/lineDiff.js';
 
 // Global functions available from dashboard-logic.js via window object
-/* global toggleScript, editScript, deleteScript, reviewUpdate, clearScriptData */
+/* global toggleScript, editScript, deleteScript, reviewUpdate, clearScriptData, decideScriptUpdate */
 
 function setupTabs(navItems, tabContents) {
   if (!navItems) return;
@@ -233,63 +234,138 @@ const REASON_LABELS = {
   permissions: 'The update adds new permissions.',
 };
 
-function openUpdateReviewModal(script) {
-  // Reuse the shared modal classes; the Greasy Fork modal is static markup,
-  // this one is built per review so it always reflects the latest metadata.
-  const existing = document.getElementById('updateReviewModal');
-  if (existing) existing.remove();
+const DIFF_PAGE_ROWS = 2000;
+const DIFF_MARKS = { added: '+', removed: '-', same: ' ' };
 
-  const info = script.updateInfo || {};
-  const changes = info.pendingChanges || {};
+// Zero-width and text-direction characters can make code read differently from
+// what it does, so a review shows them as codes.
+function revealHiddenCharacters(text) {
+  return text.replace(
+    /[\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g,
+    (char) => `⟨U+${char.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}⟩`
+  );
+}
 
-  const modal = document.createElement('div');
-  modal.className = 'modal';
+function createDiffRow(row) {
+  const line = document.createElement('div');
+  line.className = `diff-row diff-${row.type}`;
+  if (row.type === 'skipped') {
+    line.textContent = `${row.count} unchanged line${row.count === 1 ? '' : 's'}`;
+    return line;
+  }
+  for (const number of [row.oldLine, row.newLine]) {
+    const cell = document.createElement('span');
+    cell.className = 'diff-number';
+    cell.textContent = number ?? '';
+    line.appendChild(cell);
+  }
+  const text = document.createElement('span');
+  text.className = 'diff-text';
+  text.textContent = `${DIFF_MARKS[row.type]} ${revealHiddenCharacters(row.text)}`;
+  line.appendChild(text);
+  return line;
+}
+
+function createDiffView(oldCode, newCode) {
+  const rows = diffLines(oldCode, newCode);
+  const count = (type) => rows.filter((row) => row.type === type).length;
+
+  const view = document.createElement('div');
+  const summary = document.createElement('p');
+  summary.className = 'diff-summary';
+  summary.textContent = `Code changes: ${count('added')} added, ${count('removed')} removed`;
+
+  const body = document.createElement('div');
+  body.className = 'diff-body';
+  body.tabIndex = 0;
+  body.setAttribute('role', 'region');
+  body.setAttribute('aria-label', 'Code changes');
+
+  const visible = collapseUnchanged(rows);
+  let shown = 0;
+  const showMore = () => {
+    const page = visible.slice(shown, shown + DIFF_PAGE_ROWS);
+    body.append(...page.map(createDiffRow));
+    shown += page.length;
+    if (shown >= visible.length) return;
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'btn-secondary diff-more';
+    more.textContent = `Show more (${visible.length - shown} lines left)`;
+    more.addEventListener('click', () => {
+      more.remove();
+      showMore();
+    });
+    body.appendChild(more);
+  };
+  showMore();
+  view.append(summary, body);
+  return view;
+}
+
+// `loadPreview` resolves to the update's code and details. Applying is only
+// possible once they're on screen.
+async function openUpdateReviewModal(script, loadPreview) {
+  document.getElementById('updateReviewModal')?.remove();
+
+  const modal = document.createElement('dialog');
+  modal.className = 'update-review-dialog';
   modal.id = 'updateReviewModal';
-  modal.setAttribute('aria-hidden', 'false');
-  modal.role = 'dialog';
-
-  const overlay = document.createElement('div');
-  overlay.className = 'modal-overlay';
-  overlay.addEventListener('click', () => modal.remove());
-
-  const container = document.createElement('div');
-  container.className = 'modal-container';
+  modal.setAttribute('aria-labelledby', 'updateReviewTitle');
+  modal.setAttribute('closedby', 'any');
+  modal.addEventListener('close', () => modal.remove());
 
   const header = document.createElement('div');
-  header.className = 'modal-header';
+  header.className = 'update-review-header';
   const title = document.createElement('h2');
+  title.id = 'updateReviewTitle';
   title.textContent = `Update review: ${script.name || 'Untitled Script'}`;
   const closeBtn = document.createElement('button');
-  closeBtn.className = 'modal-close';
+  closeBtn.type = 'button';
+  closeBtn.className = 'update-review-close';
+  closeBtn.setAttribute('aria-label', 'Close');
   closeBtn.textContent = '×';
-  closeBtn.addEventListener('click', () => modal.remove());
+  closeBtn.addEventListener('click', () => modal.close());
   header.append(title, closeBtn);
 
   const content = document.createElement('div');
-  content.className = 'modal-content update-review-content';
+  content.className = 'update-review-content';
 
   const reason = document.createElement('p');
   reason.className = 'update-review-reason';
-  reason.textContent =
-    REASON_LABELS[info.pendingReason] || 'The update needs confirmation before it can be applied.';
   content.appendChild(reason);
 
-  const rows = [
-    ['Version', `${script.version || '1.0.0'} → ${info.pendingVersion}`],
-    ['Added grants', changes.grants?.length ? changes.grants.join(', ') : 'none'],
-    ['Added URL matches', changes.matches?.length ? changes.matches.join(', ') : 'none'],
-    ['Expanded @connect', changes.connect?.length ? changes.connect.join(', ') : 'none'],
-  ];
   const list = document.createElement('dl');
   list.className = 'update-review-list';
-  rows.forEach(([label, value]) => {
-    const dt = document.createElement('dt');
-    dt.textContent = label;
-    const dd = document.createElement('dd');
-    dd.textContent = value;
-    list.append(dt, dd);
-  });
   content.appendChild(list);
+
+  const showDetails = ({ pendingVersion, pendingReason, pendingChanges: changes = {} }) => {
+    reason.textContent =
+      REASON_LABELS[pendingReason] || 'The update needs confirmation before it can be applied.';
+    const describe = (items) => (items?.length ? items.join(', ') : 'none');
+    const rows = [
+      ['Version', `${script.version || '1.0.0'} → ${pendingVersion}`],
+      ['Added grants', describe(changes.grants)],
+      ['Added URL matches', describe(changes.matches)],
+      ['Expanded @connect', describe(changes.connect)],
+    ];
+    list.replaceChildren(
+      ...rows.flatMap(([label, value]) => {
+        const dt = document.createElement('dt');
+        dt.textContent = label;
+        const dd = document.createElement('dd');
+        dd.textContent = value;
+        return [dt, dd];
+      })
+    );
+  };
+  showDetails(script.updateInfo || {});
+
+  const diff = document.createElement('div');
+  diff.className = 'update-review-diff';
+  diff.setAttribute('aria-live', 'polite');
+  diff.textContent = 'Loading code changes…';
+  content.appendChild(diff);
 
   const note = document.createElement('p');
   note.className = 'update-review-note';
@@ -300,35 +376,45 @@ function openUpdateReviewModal(script) {
   const formActions = document.createElement('div');
   formActions.className = 'update-review-actions';
   const applyBtn = document.createElement('button');
+  applyBtn.type = 'button';
   applyBtn.className = 'btn-primary';
   applyBtn.textContent = 'Apply update';
-  applyBtn.addEventListener('click', async () => {
-    applyBtn.disabled = true;
-    try {
-      await decideScriptUpdate(script.id, true);
-      modal.remove();
-    } finally {
-      applyBtn.disabled = false;
-    }
-  });
+  applyBtn.disabled = true;
   const rejectBtn = document.createElement('button');
+  rejectBtn.type = 'button';
   rejectBtn.className = 'btn-secondary';
   rejectBtn.textContent = 'Discard update';
-  rejectBtn.addEventListener('click', async () => {
+  let codeHash;
+  const decide = async (approve) => {
+    applyBtn.disabled = true;
     rejectBtn.disabled = true;
     try {
-      await decideScriptUpdate(script.id, false);
-      modal.remove();
+      await decideScriptUpdate(script.id, approve, codeHash);
+    } catch {
+      // decideScriptUpdate already reported the failure in a toast.
     } finally {
-      rejectBtn.disabled = false;
+      modal.close();
     }
-  });
+  };
+  applyBtn.addEventListener('click', () => decide(true));
+  rejectBtn.addEventListener('click', () => decide(false));
   formActions.append(applyBtn, rejectBtn);
   content.appendChild(formActions);
 
-  container.append(header, content);
-  modal.append(overlay, container);
+  modal.append(header, content);
   document.body.appendChild(modal);
+  modal.showModal();
+
+  try {
+    const preview = await loadPreview();
+    showDetails(preview);
+    diff.replaceChildren(createDiffView(preview.currentCode, preview.newCode));
+    codeHash = preview.codeHash;
+    applyBtn.disabled = false;
+  } catch (error) {
+    logger.warn('Failed to load update preview:', error);
+    diff.textContent = `Couldn't load the code changes: ${error.message}`;
+  }
 }
 
 function showNotification(message, type = 'info') {

@@ -96,6 +96,77 @@ describe('ScriptUpdater pending review actions', () => {
     expect(history[0].code).toBe(oldCode);
   });
 
+  it('applies an update found by a check that stored its ETag', async () => {
+    const newCode = header('1.1.0', '// @grant GM_notification\n');
+    const oldCode = header('1.0.0', '// @updateURL https://example.com/update.js\n');
+    data.scripts = [{ id: '1', name: 'Test', version: '1.0.0', code: oldCode }];
+    const updater = makeUpdater(
+      vi.fn(async (_url, { headers }) =>
+        headers['If-None-Match'] === '"v2"'
+          ? response('', { status: 304 })
+          : response(newCode, { etag: '"v2"' })
+      )
+    );
+
+    expect((await updater.checkAndPerformUpdates()).blocked).toEqual(['1']);
+    expect(await updater.applyPendingUpdate('1')).toEqual({ ok: true, version: '1.1.0' });
+    expect(data.scripts[0].code).toBe(newCode);
+  });
+
+  it('previews the pending code and applies only what was reviewed', async () => {
+    const oldCode = header('1.0.0');
+    const newCode = header('1.1.0', '// @grant GM_notification\n');
+    data.scripts = [scriptWithPending(oldCode)];
+    let served = newCode;
+    const updater = makeUpdater(vi.fn(async () => response(served)));
+
+    const preview = await updater.previewPendingUpdate('1');
+    expect(preview).toEqual(
+      expect.objectContaining({ ok: true, currentCode: oldCode, newCode, pendingVersion: '1.1.0' })
+    );
+
+    served = `${newCode}evil();`;
+    const refused = await updater.applyPendingUpdate('1', preview.codeHash);
+    expect(refused.error).toMatch(/changed since you reviewed/);
+    expect(data.scripts[0].code).toBe(oldCode);
+
+    served = newCode;
+    expect((await updater.applyPendingUpdate('1', preview.codeHash)).ok).toBe(true);
+    expect(data.scripts[0].code).toBe(newCode);
+  });
+
+  it('offers a discarded update again on a forced check, and reports failures', async () => {
+    const script = (id, url) => ({
+      id,
+      name: id,
+      version: '1.0.0',
+      updateURL: url,
+      code: header('1.0.0'),
+    });
+    data.scripts = [
+      script('ok', 'https://example.com/ok.js'),
+      script('down', 'https://example.com/down.js'),
+      { id: 'local', name: 'local', version: '1.0.0', code: header('1.0.0') },
+    ];
+    const updater = makeUpdater(
+      vi.fn(async (url, { headers }) => {
+        if (url.includes('down')) return response('', { status: 500 });
+        if (headers['If-None-Match']) return response('', { status: 304 });
+        return response(header('1.1.0', '// @grant GM_notification\n'), { etag: '"v2"' });
+      })
+    );
+
+    await updater.checkAndPerformUpdates();
+    await updater.rejectPendingUpdate('ok');
+    expect((await updater.checkAndPerformUpdates()).blocked).toEqual([]);
+    expect(await updater.checkAndPerformUpdates({ force: true })).toEqual({
+      updated: [],
+      blocked: ['ok'],
+      failed: ['down'],
+      checked: 2,
+    });
+  });
+
   it('does not silently apply when upstream moved beyond the reviewed version', async () => {
     const oldCode = header('1.0.0');
     data.scripts = [scriptWithPending(oldCode, '1.1.0')];
@@ -109,7 +180,7 @@ describe('ScriptUpdater pending review actions', () => {
     expect(data.scripts[0].version).toBe('1.0.0');
     expect(data.scripts[0].code).toBe(oldCode);
     expect(data.scripts[0].updateInfo.pendingVersion).toBe('1.2.0');
-    expect(data.scripts[0].updateInfo.pendingReason).toBe('modified');
+    expect(data.scripts[0].updateInfo.pendingReason).toBeUndefined();
   });
 
   it('clears a stale pending flag when the source no longer offers the update', async () => {

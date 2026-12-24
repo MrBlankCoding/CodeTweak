@@ -1,25 +1,25 @@
 import logger from '../shared/utils/logger.js';
-chrome.runtime.onMessage.addListener(async (request) => {
-  if (request.target !== 'offscreen' || request.type !== 'copy-to-clipboard') {
-    return;
-  }
 
+function copy(data, mimeType) {
+  const onCopy = (event) => {
+    event.preventDefault();
+    event.clipboardData.setData(mimeType, data);
+  };
+  document.addEventListener('copy', onCopy);
   try {
-    await navigator.clipboard.writeText(request.data);
+    if (!document.execCommand('copy')) throw new Error('Copy command was rejected.');
+  } finally {
+    document.removeEventListener('copy', onCopy);
+  }
+}
 
-    chrome.runtime.sendMessage({
-      type: 'offscreen-clipboard-response',
-      success: true,
-      requestId: request.requestId,
-    });
+chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
+  if (request.target !== 'offscreen' || request.type !== 'copy-to-clipboard') return;
+  try {
+    copy(request.data, request.mimeType || 'text/plain');
+    sendResponse({ success: true });
   } catch (error) {
     logger.error('Failed to copy to clipboard:', error);
-
-    chrome.runtime.sendMessage({
-      type: 'offscreen-clipboard-response',
-      success: false,
-      error: error.message,
-      requestId: request.requestId,
-    });
+    sendResponse({ success: false, error: error.message });
   }
 });

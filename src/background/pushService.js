@@ -3,6 +3,7 @@ import logger from '../shared/utils/logger.js';
 const SUBSCRIBERS_KEY = 'gmValueSubscribers';
 const MAX_DOCUMENTS_PER_SCRIPT = 200;
 const NOTIFICATION_PREFIX = 'gmNotification:';
+const TAB_PREFIX = 'gmTab:';
 
 // deliver background events
 // this way we send correct events to script and document
@@ -133,6 +134,44 @@ export class PushService {
     } catch (error) {
       logger.debug('Failed to track notification:', error);
     }
+  }
+
+  // Remembers which document opened a tab, for GM_openInTab's close/onclose.
+  async trackTab(tabId, scriptId, callbackId, sender) {
+    const target = this.targetFromSender(sender);
+    if (!target) return;
+    try {
+      await this.api.storage.session?.set({
+        [`${TAB_PREFIX}${tabId}`]: { ...target, scriptId, callbackId },
+      });
+    } catch (error) {
+      logger.debug('Failed to track opened tab:', error);
+    }
+  }
+
+  async findTab(scriptId, callbackId, sender) {
+    const target = this.targetFromSender(sender);
+    const stored = (await this.api.storage.session?.get(null)) || {};
+    const found = Object.entries(stored).find(
+      ([key, entry]) =>
+        key.startsWith(TAB_PREFIX) &&
+        entry.scriptId === scriptId &&
+        entry.callbackId === callbackId &&
+        entry.tabId === target?.tabId &&
+        entry.documentId === target?.documentId &&
+        entry.frameId === target?.frameId
+    );
+    return found ? Number(found[0].slice(TAB_PREFIX.length)) : null;
+  }
+
+  async tabClosed(tabId) {
+    const key = `${TAB_PREFIX}${tabId}`;
+    const entry = (await this.api.storage.session?.get(key))?.[key];
+    if (!entry) return;
+    await this.api.storage.session.remove(key);
+    await this.sendToDocument(entry, entry.scriptId, 'tabClosed', {
+      callbackId: entry.callbackId,
+    });
   }
 
   // Forwards a notification click/close to the script that created it.

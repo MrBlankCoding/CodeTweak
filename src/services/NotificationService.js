@@ -21,13 +21,17 @@ export class NotificationService {
 
     const defaultIconUrl = chrome.runtime.getURL('assets/icons/icon128.png');
     const notificationId = `ct-${crypto.randomUUID()}`;
+    const image = /^(https?:|data:image\/)/i.test(options.image || '') ? options.image : null;
 
-    return new Promise((resolve) => {
-      chrome.notifications.create(
-        notificationId,
-        { ...baseOptions, iconUrl: defaultIconUrl },
-        (createdId) => {
+    const create = (iconUrl) =>
+      new Promise((resolve) => {
+        chrome.notifications.create(notificationId, { ...baseOptions, iconUrl }, (createdId) => {
           if (chrome.runtime.lastError) {
+            // An image that can't be loaded shouldn't cost the notification.
+            if (iconUrl !== defaultIconUrl) {
+              resolve(create(defaultIconUrl));
+              return;
+            }
             logger.warn('Notification creation failed:', chrome.runtime.lastError.message);
             resolve({ error: chrome.runtime.lastError.message });
             return;
@@ -37,9 +41,9 @@ export class NotificationService {
             setTimeout(() => chrome.notifications.clear(id, () => {}), options.timeout);
           }
           resolve({ result: { notificationId: id } });
-        }
-      );
-    });
+        });
+      });
+    return create(image || defaultIconUrl);
   }
 
   showFirstRunNotification(script) {

@@ -1,14 +1,24 @@
 import logger from '../../shared/utils/logger.js';
 import {
-  buildMetadata,
+  applyMetadata,
   extractMetadataBlock,
+  findMetadataBlock,
   parseUserScriptMetadata,
   scriptFieldsFromMetadata,
 } from '../../services/scripts/MetadataParser.js';
 import { hashCode } from '../../shared/utils/hash.js';
 
 // Header-only settings the sidebar has no controls for.
-const HEADER_ONLY_FIELDS = ['connect', 'excludes', 'includeRegexes', 'noframes'];
+const HEADER_ONLY_FIELDS = [
+  'connect',
+  'excludes',
+  'excludeMatches',
+  'includeRegexes',
+  'noframes',
+  'namespace',
+  'updateURL',
+  'downloadURL',
+];
 
 export class EditorActions {
   constructor(editor) {
@@ -19,9 +29,11 @@ export class EditorActions {
     const { validator, metadataSync, storage, state, ui } = this.editor;
 
     try {
-      if (!validator.validateForm()) return null;
-
       const scriptData = metadataSync.gatherScriptData();
+      const header = parseUserScriptMetadata(scriptData.code);
+      const hasIncludeRules = Boolean(header.includeRegexes?.length);
+      if (!validator.validateForm({ hasIncludeRules })) return null;
+
       if (!scriptData.name?.trim()) {
         scriptData.name = `Untitled Script ${new Date().toISOString().slice(0, 10)}`;
       }
@@ -31,7 +43,7 @@ export class EditorActions {
 
       // @require/@resource contents are fetched and cached by the background.
       if (extractMetadataBlock(scriptData.code)) {
-        const headerFields = scriptFieldsFromMetadata(parseUserScriptMetadata(scriptData.code));
+        const headerFields = scriptFieldsFromMetadata(header);
         HEADER_ONLY_FIELDS.forEach((key) => {
           scriptData[key] = headerFields[key];
         });
@@ -83,8 +95,7 @@ export class EditorActions {
     const { metadataSync, ui } = this.editor;
     try {
       const scriptData = metadataSync.gatherScriptData();
-      const metadata = buildMetadata(scriptData);
-      const content = `${metadata}\n\n${scriptData.code}`;
+      const content = applyMetadata(scriptData.code, scriptData);
       const fileNameSafe =
         (scriptData.name || 'script')
           .replace(/[^a-z0-9_-]+/gi, '_')
@@ -111,21 +122,12 @@ export class EditorActions {
     const { metadataSync, codeEditorManager, ui } = this.editor;
     try {
       const scriptData = metadataSync.gatherScriptData();
-      const metadata = buildMetadata(scriptData);
       const currentCode = codeEditorManager.getValue();
-      const existingHeaderMatch = currentCode.match(
-        /\/\/ ==UserScript==[\s\S]*?\/\/ ==\/UserScript==/
-      );
-
-      let newCode = existingHeaderMatch
-        ? currentCode.replace(existingHeaderMatch[0], metadata)
-        : metadata + '\n\n' + currentCode;
+      const hadHeader = Boolean(findMetadataBlock(currentCode));
+      const newCode = applyMetadata(currentCode, scriptData);
       codeEditorManager.setValue(newCode);
       this.editor.markAsDirty();
-      ui.showStatusMessage(
-        existingHeaderMatch ? 'Metadata updated' : 'Metadata generated',
-        'success'
-      );
+      ui.showStatusMessage(hadHeader ? 'Metadata updated' : 'Metadata generated', 'success');
     } catch (err) {
       logger.error('Generate header failed:', err);
       ui.showStatusMessage('Failed to generate header', 'error');

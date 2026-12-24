@@ -1,6 +1,6 @@
 export class DownloadService {
   async download(args) {
-    const { url, name } = args;
+    const { url, name, saveAs, conflictAction } = args;
     const downloadUrl = typeof url === 'object' && url ? url.url : url;
     const filename = typeof url === 'object' && url ? url.name || url.filename : name;
 
@@ -22,6 +22,8 @@ export class DownloadService {
         {
           url: downloadUrl,
           filename: filename,
+          ...(typeof saveAs === 'boolean' && { saveAs }),
+          ...(['uniquify', 'overwrite', 'prompt'].includes(conflictAction) && { conflictAction }),
         },
         (downloadId) => {
           if (chrome.runtime.lastError) {

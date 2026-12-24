@@ -13,15 +13,18 @@ const response = await GM.xmlHttpRequest(details);
 
 ### Request options
 
-| Option         | Meaning                                                                                 |
-| -------------- | --------------------------------------------------------------------------------------- |
-| `url`          | The address. Must start with `http://` or `https://`. Required.                         |
-| `method`       | `GET` (default), `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, or `OPTIONS`.                |
-| `headers`      | An object of request headers, such as `{ 'Content-Type': 'application/json' }`.         |
-| `data`         | The request body, as a string. Use `JSON.stringify()` for JSON. Up to 1 MB.             |
-| `timeout`      | Give up after this many milliseconds. Defaults to 30 seconds; the maximum is 5 minutes. |
-| `responseType` | How to return the body: `text` (default), `json`, `arraybuffer`, `blob`, or `document`. |
-| `context`      | Any value. It's passed back to you as `response.context`.                               |
+| Option             | Meaning                                                                                                                              |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `url`              | The address. Relative addresses are resolved against the page. Required.                                                             |
+| `method`           | `GET` (default), `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, or `OPTIONS`.                                                             |
+| `headers`          | An object of request headers, such as `{ 'Content-Type': 'application/json' }`.                                                      |
+| `data`             | The request body: a string, `FormData`, `Blob`, `URLSearchParams`, or binary data. Plain objects are sent as JSON text. Up to 32 MB. |
+| `timeout`          | Give up after this many milliseconds. Defaults to 30 seconds; the maximum is 5 minutes.                                              |
+| `responseType`     | How to return the body: `text` (default), `json`, `arraybuffer`, `blob`, or `document`.                                              |
+| `anonymous`        | `true` to send the request without cookies.                                                                                          |
+| `overrideMimeType` | Treat the response as this type, for example `text/html; charset=gbk`.                                                               |
+| `user`, `password` | Credentials for HTTP Basic authentication.                                                                                           |
+| `context`          | Any value. It's passed back to you as `response.context`.                                                                            |
 
 ### Callbacks
 
@@ -34,7 +37,9 @@ const response = await GM.xmlHttpRequest(details);
 | `onloadend`          | The request ended, whether it succeeded or not.             |
 | `onreadystatechange` | The request finished. Called once, just before `onload`.    |
 
-Progress callbacks (`onprogress`, `onloadstart`) aren't supported.
+`onloadstart` runs when the request is sent. `onprogress` isn't supported.
+
+Requests include the user's cookies for that site unless `anonymous` is `true`. Browsers don't let extensions set some headers, such as `Cookie`, `Referer`, `Origin`, and `User-Agent`; those are ignored.
 
 ### The response
 
@@ -48,7 +53,7 @@ Progress callbacks (`onprogress`, `onloadstart`) aren't supported.
 | `finalUrl`        | The address after any redirects.                                                               |
 | `context`         | The `context` you passed in.                                                                   |
 
-Responses larger than 5 MB are rejected.
+Responses larger than 32 MB are rejected.
 
 ### Examples
 
@@ -92,6 +97,8 @@ With `GM.xmlHttpRequest`, the promise rejects if the request fails or times out.
 - `self` allows the site the script is running on.
 - `*` allows any server.
 
+The address after redirects is checked too.
+
 If a script has no `@connect` lines, it may contact any server. Once it has at least one, requests to servers not on the list fail with "host is not in @connect list". Listing the servers you use is good practice: it shows users where your script sends data, and CodeTweak asks them to approve updates that add new servers.
 
 ::: info Security setting
@@ -103,11 +110,11 @@ If a script has no `@connect` lines, it may contact any server. Once it has at l
 Copies text to the clipboard.
 
 ```javascript
-GM_setClipboard(text);
+GM_setClipboard(text, type);
 await GM.setClipboard(text);
 ```
 
-The text is copied as plain text, up to 100 KB. A second `type` argument is accepted for compatibility with other script managers, but ignored.
+`type` is `text` (default), `html`, or a text MIME type such as `text/html`. Up to 5 MB.
 
 ## GM_download
 
@@ -119,12 +126,14 @@ GM_download(details);
 await GM.download(details);
 ```
 
-| Option    | Meaning                                                                                         |
-| --------- | ----------------------------------------------------------------------------------------------- |
-| `url`     | The file's address: `http://`, `https://`, a `blob:` URL, or a `data:` URL.                     |
-| `name`    | The file name to save as. It can include folders, such as `my-script/report.csv`, but not `..`. |
-| `onload`  | Function to run once the download has started.                                                  |
-| `onerror` | Function to run if the download couldn't start. It receives `{ error }`.                        |
+| Option           | Meaning                                                                                         |
+| ---------------- | ----------------------------------------------------------------------------------------------- |
+| `url`            | The file's address: `http://`, `https://`, a `blob:` URL, or a `data:` URL.                     |
+| `name`           | The file name to save as. It can include folders, such as `my-script/report.csv`, but not `..`. |
+| `saveAs`         | `true` to ask where to save the file.                                                           |
+| `conflictAction` | `uniquify`, `overwrite`, or `prompt` when the file exists.                                      |
+| `onload`         | Function to run once the download has started.                                                  |
+| `onerror`        | Function to run if the download couldn't start. It receives `{ error }`.                        |
 
 ```javascript
 const csv = 'name,score\nAda,10\n';

@@ -107,6 +107,22 @@ describe('popup', () => {
     expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({ action: 'scriptsUpdated' });
   });
 
+  it('lists only scripts that run on the page', async () => {
+    const script = (id, fields) => ({ id, name: id, enabled: true, targetUrls: [], ...fields });
+    await setupPopup({
+      tabUrl: 'https://www.example.com/watch?v=1',
+      scripts: [
+        script('query', { targetUrls: ['https://www.example.com/watch?v=*'] }),
+        script('regex', { includeRegexes: ['example\\.com/watch'] }),
+        script('bare-host', { targetUrls: ['https://example.com/*'] }),
+        script('excluded', { targetUrls: ['<all_urls>'], excludes: ['*watch*'] }),
+      ],
+    });
+    const names = [...document.querySelectorAll('.script-name')].map((el) => el.textContent);
+    // Popup listeners from earlier tests also render, so ignore repeats.
+    expect([...new Set(names)].sort()).toEqual(['query', 'regex']);
+  });
+
   it('wires top-level actions and menu commands', async () => {
     await setupPopup({
       scripts: [],

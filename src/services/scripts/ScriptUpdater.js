@@ -129,7 +129,7 @@ export class ScriptUpdater {
     }
   }
 
-  async checkScript(script) {
+  async checkScript(script, { conditional: useConditional = true } = {}) {
     const { check, download } = this.resolveUrls(script);
     if (!check) return null;
     if (![check, download].every((url) => typeof url === 'string' && /^https:\/\//i.test(url))) {
@@ -141,7 +141,7 @@ export class ScriptUpdater {
       script.version || parseUserScriptMetadata(String(script.code ?? '')).version;
     const info = script.updateInfo || {};
     const conditional = {};
-    if (info.etagUrl === check) {
+    if (useConditional && info.etagUrl === check) {
       if (info.etag) conditional['If-None-Match'] = info.etag;
       if (info.lastModified) conditional['If-Modified-Since'] = info.lastModified;
     }
@@ -190,17 +190,22 @@ export class ScriptUpdater {
     }
   }
 
-  async checkAndPerformUpdates() {
-    logger.info('Starting automatic script update check...');
+  // `force` ignores stored ETags, so updates that were discarded earlier are
+  // offered again. Used when the user asks for a check.
+  async checkAndPerformUpdates({ force = false } = {}) {
+    logger.info('Starting script update check...');
     const { scripts = [] } = await this.storageApi.local.get('scripts');
     if (!Array.isArray(scripts)) {
       logger.warn('Stored scripts corrupted; skipping update check.');
-      return { updated: [], blocked: [] };
+      return { updated: [], blocked: [], failed: [], checked: 0 };
     }
 
-    const results = (
-      await mapWithConcurrency(scripts, this.concurrency, (script) => this.checkScript(script))
-    ).filter(Boolean);
+    const checkable = scripts.filter((script) => script && this.resolveUrls(script).check);
+    const outcomes = await mapWithConcurrency(checkable, this.concurrency, (script) =>
+      this.checkScript(script, { conditional: !force })
+    );
+    const results = outcomes.filter(Boolean);
+    const failed = checkable.filter((_, index) => !outcomes[index]).map((script) => script.id);
 
     const applied = [];
     const blocked = [];
@@ -220,15 +225,9 @@ export class ScriptUpdater {
           script.updateInfo = { ...script.updateInfo, ...checkMeta, lastChecked: Date.now() };
           if (result.unchanged || script.code !== result.codeAtCheck) continue;
 
-          const locallyModified =
-            Boolean(script.upstreamHash) && (await hashCode(script.code)) !== script.upstreamHash;
-          const changes = describePermissionChanges(script.code, result.newCode);
-          if (locallyModified || changes.escalated) {
-            Object.assign(script.updateInfo, {
-              pendingVersion: result.newMetadata.version,
-              pendingReason: locallyModified ? 'modified' : 'permissions',
-              pendingChanges: changes,
-            });
+          const review = await this._describeReview(script, result);
+          if (review.pendingReason) {
+            Object.assign(script.updateInfo, review);
             blocked.push(script.id);
             logger.info(
               `Update for ${script.name} needs review (${script.updateInfo.pendingReason}).`
@@ -277,7 +276,33 @@ export class ScriptUpdater {
     }
 
     await this.storageApi.local.set({ lastUpdateCheck: Date.now() });
-    return { updated: applied.map((s) => s.id), blocked };
+    return { updated: applied.map((s) => s.id), blocked, failed, checked: checkable.length };
+  }
+
+  // Pending-review fields for an update. No `pendingReason` means it can be
+  // applied without asking.
+  async _describeReview(script, result) {
+    const locallyModified =
+      Boolean(script.upstreamHash) && (await hashCode(script.code)) !== script.upstreamHash;
+    const changes = describePermissionChanges(script.code, result.newCode);
+    return {
+      pendingVersion: result.newMetadata.version,
+      pendingReason: locallyModified ? 'modified' : changes.escalated ? 'permissions' : undefined,
+      pendingChanges: changes,
+    };
+  }
+
+  async _refreshPendingInfo(scriptId, script, result) {
+    const review = await this._describeReview(script, result);
+    await mutateScripts(this.storageApi, (current) => {
+      const entry = current.find((candidate) => candidate?.id === scriptId);
+      if (!entry?.updateInfo) return false;
+      Object.assign(entry.updateInfo, this._cleanCheckMeta(result.checkMeta), review, {
+        lastChecked: Date.now(),
+      });
+      return true;
+    });
+    return review;
   }
 
   async _getScriptById(scriptId) {
@@ -308,46 +333,54 @@ export class ScriptUpdater {
     });
   }
 
-  // A blocked update is only applied after explicit approval from the
-  // dashboard. The approval re-checks upstream first, so a tampered or moved
-  // source is never applied blindly against the version that was reviewed.
-  async applyPendingUpdate(scriptId) {
+  // Fetches the pending update in full; the stored ETag belongs to that very
+  // update, so a conditional request would answer 304 as if it had vanished.
+  async _fetchPending(scriptId) {
     const script = await this._getScriptById(scriptId);
-    const pendingVersion = script?.updateInfo?.pendingVersion;
-    if (!pendingVersion) {
-      return { ok: false, error: 'No pending update for this script.' };
+    if (!script?.updateInfo?.pendingVersion) {
+      return { error: 'No pending update for this script.' };
     }
-
-    const result = await this.checkScript(script);
-    if (!result) {
-      return { ok: false, error: 'Update source is unreachable. Try again later.' };
-    }
+    const result = await this.checkScript(script, { conditional: false });
+    if (!result) return { error: 'Update source is unreachable. Try again later.' };
     if (result.unchanged) {
       await this._clearPendingInfo(scriptId, result.checkMeta);
-      return { ok: false, error: 'Update is no longer available.' };
+      return { error: 'Update is no longer available.' };
     }
+    return { script, result };
+  }
+
+  // Everything the review dialog shows. `codeHash` identifies the exact code
+  // that was shown and is passed back to applyPendingUpdate.
+  async previewPendingUpdate(scriptId) {
+    const { script, result, error } = await this._fetchPending(scriptId);
+    if (error) return { ok: false, error };
+    const review = await this._refreshPendingInfo(scriptId, script, result);
+    return {
+      ok: true,
+      ...review,
+      currentCode: script.code,
+      newCode: result.newCode,
+      codeHash: await hashCode(result.newCode),
+    };
+  }
+
+  // A blocked update is only applied after explicit approval from the
+  // dashboard. The source is fetched again first and must still be exactly
+  // what was reviewed.
+  async applyPendingUpdate(scriptId, reviewedHash) {
+    const { script, result, error } = await this._fetchPending(scriptId);
+    if (error) return { ok: false, error };
+    const { pendingVersion } = script.updateInfo;
     if (result.newMetadata.version !== pendingVersion) {
-      // Upstream changed since the review: refresh the pending snapshot
-      // instead of applying something the user did not approve.
-      const changes = describePermissionChanges(script.code, result.newCode);
-      await mutateScripts(this.storageApi, (current) => {
-        const entry = Array.isArray(current)
-          ? current.find((candidate) => candidate?.id === scriptId)
-          : null;
-        if (!entry?.updateInfo) return false;
-        Object.assign(entry.updateInfo, this._cleanCheckMeta(result.checkMeta), {
-          lastChecked: Date.now(),
-          pendingVersion: result.newMetadata.version,
-          pendingReason: changes.escalated ? 'permissions' : 'modified',
-          pendingChanges: changes,
-        });
-        return true;
-      });
+      await this._refreshPendingInfo(scriptId, script, result);
       return {
         ok: false,
         error: 'A different version is now available. Review it again.',
         newVersion: result.newMetadata.version,
       };
+    }
+    if (reviewedHash && (await hashCode(result.newCode)) !== reviewedHash) {
+      return { ok: false, error: 'The update changed since you reviewed it. Review it again.' };
     }
 
     await saveScriptSnapshot(this.storageApi, script, 'reviewed-update');
